@@ -1,0 +1,4 @@
+run,epochs trained,best epoch,val mAP50-95
+"finetune_640 (first run, 0.4 h)",39,29,0.457
+finetune_640_long,52,32,0.456
+finetune_960,48,40,0.464
