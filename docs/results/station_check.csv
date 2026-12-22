@@ -1,0 +1,36 @@
+station,layouts,frames,occupied,two_or_more
+S03,new layout only,3006,0.697,0.058
+S04,same in both layouts,3625,0.107,0.001
+S05,new layout only,3006,0.343,0.009
+S08,new layout only,3006,0.761,0.073
+S09,new layout only,3006,0.744,0.008
+S10,same in both layouts,3625,0.215,0.001
+S11,same in both layouts,3625,0.598,0.014
+S12,new layout only,3006,0.328,0.012
+S13,new layout only,3006,0.329,0.025
+S14,same in both layouts,3625,0.579,0.0
+S15,new layout only,3006,0.714,0.04
+S16,same in both layouts,3625,0.54,0.0
+S17,new layout only,3006,0.372,0.008
+S18,new layout only,3006,0.155,0.001
+S22,same in both layouts,3625,0.642,0.086
+S24,same in both layouts,3625,0.234,0.002
+S25,same in both layouts,3625,0.124,0.003
+S26,same in both layouts,3625,0.248,0.011
+O02,old layout only,535,0.615,0.006
+O04,old layout only,535,0.163,0.0
+O05,old layout only,535,0.557,0.006
+O06,old layout only,535,0.798,0.032
+O07,old layout only,535,0.699,0.021
+O09,old layout only,535,0.705,0.006
+O10,old layout only,535,0.628,0.028
+O12,old layout only,535,0.359,0.065
+O13,old layout only,535,0.379,0.075
+S27,same in both layouts,3625,0.54,0.0
+S28,same in both layouts,3625,0.402,0.01
+S29,same in both layouts,3625,0.203,0.003
+O14,old layout only,535,0.482,0.002
+O15,old layout only,535,0.428,0.0
+O16,old layout only,535,0.286,0.019
+O17,old layout only,535,0.583,0.101
+O18,old layout only,535,0.508,0.058

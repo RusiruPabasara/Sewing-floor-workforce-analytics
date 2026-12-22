@@ -1,0 +1,20 @@
+# Settings for the one-command pipeline. Run from the repo root:
+#   .venv/Scripts/python src/run_pipeline.py --config configs/pipeline.yaml
+
+images: data/raw/train/images
+frame_info: data/processed/dedup.csv     # time, day and layout period of every frame
+splits: configs/splits                   # train / val / test lists = the kept frames (repeats removed)
+labels: data/processed/boxes.csv         # hand-labelled boxes, also run through the pipeline to check the model
+stations: configs/stations.json
+database: data/processed/floor.db
+
+detector:
+  weights: models/detector_640_v2.pt     # fine-tuned YOLO11n, chosen on the validation day
+  imgsz: 640
+  conf: 0.25
+
+posture:
+  pose_weights: yolo11n-pose.pt
+  classifier: models/posture_clf.joblib  # random forest + box-rule fallback (src/train_posture.py)
+
+order: [val, test, train]                # validation and test days first, so checking can start early
