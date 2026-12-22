@@ -1,0 +1,21 @@
+# Same pipeline with the 960 detector, only on the validation and test days (an ablation).
+# Writes a separate database, so floor.db and the dashboard are not touched.
+#   .venv/Scripts/python src/run_pipeline.py --config configs/pipeline_960.yaml
+
+images: data/raw/train/images
+frame_info: data/processed/dedup.csv
+splits: configs/splits
+labels: data/processed/boxes.csv
+stations: configs/stations.json
+database: data/processed/floor_960.db
+
+detector:
+  weights: models/detector_960_v1.pt     # fine-tuned at 960 (val mAP50-95 0.464 vs 0.456 at 640)
+  imgsz: 960
+  conf: 0.25
+
+posture:
+  pose_weights: yolo11n-pose.pt
+  classifier: models/posture_clf.joblib
+
+order: [val, test]                       # no training days: only needed to compare with the 640 pipeline

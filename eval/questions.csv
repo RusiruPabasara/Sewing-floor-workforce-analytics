@@ -1,0 +1,41 @@
+id,kind,wording,answer_type,question,gold_sql
+q01,hour,standard,number,"What was the mean number of people on the floor on 20 Feb between 8:00 and 9:00?","SELECT ROUND(AVG(headcount), 1) FROM {F} WHERE day = '2025-02-20' AND hour = 8"
+q02,hour,everyday,number,"Tell me the headcount for the 18th, 2 to 3 pm.","SELECT ROUND(AVG(headcount), 1) FROM {F} WHERE day = '2025-02-18' AND hour = 14"
+q03,hour,standard,count,"What was the highest number of people seen in one frame on 21 Feb between 15:00 and 16:00?","SELECT MAX(headcount) FROM {F} WHERE day = '2025-02-21' AND hour = 15"
+q04,hour,standard,percent,"What share of the stations was occupied on 18 Feb between 14:00 and 15:00?","SELECT ROUND(100 * AVG(occupancy)) FROM {F} WHERE day = '2025-02-18' AND hour = 14"
+q05,hour,standard,percent,"What percentage of workers were seated on 20 Feb at 7:00?","SELECT ROUND(100.0 * SUM(seated) / SUM(seated + standing)) FROM {F} WHERE day = '2025-02-20' AND hour = 7"
+q06,hour,everyday,number,"On the 21st of February around 4 pm, how many operators were on the floor on average?","SELECT ROUND(AVG(headcount), 1) FROM {F} WHERE day = '2025-02-21' AND hour = 16"
+q07,hour,everyday,number,"On 21 Feb at half past three, how many people were on the floor on average?","SELECT ROUND(AVG(headcount), 1) FROM {F} WHERE day = '2025-02-21' AND hour = 15"
+q08,hour,standard,percent,"What was the station occupancy on 20 Feb at 14:00?","SELECT ROUND(100 * AVG(occupancy)) FROM {F} WHERE day = '2025-02-20' AND hour = 14"
+q09,day,everyday,number,"What was the average number of people on the floor on the test day?","SELECT ROUND(AVG(headcount), 1) FROM {F} WHERE day = '2025-02-20'"
+q10,day,standard,count,"What was the peak number of people on 18 Feb?","SELECT MAX(headcount) FROM {F} WHERE day = '2025-02-18'"
+q11,day,everyday,percent,"How busy were the stations on the last recorded day?","SELECT ROUND(100 * AVG(occupancy)) FROM {F} WHERE day = '2025-02-21'"
+q12,day,standard,percent,"What percentage of people were seated on 20 Feb?","SELECT ROUND(100.0 * SUM(seated) / SUM(seated + standing)) FROM {F} WHERE day = '2025-02-20'"
+q13,day,standard,percent,"What was the station occupancy on Tuesday?","SELECT ROUND(100 * AVG(occupancy)) FROM {F} WHERE day = '2025-02-18'"
+q14,day,everyday,percent,"What fraction of the workstations had somebody at them on 20 Feb?","SELECT ROUND(100 * AVG(occupancy)) FROM {F} WHERE day = '2025-02-20'"
+q15,day,standard,count,"How many camera frames were analysed on 20 Feb?","SELECT COUNT(*) FROM {F} WHERE day = '2025-02-20'"
+q16,station,standard,percent,"How often was station S08 occupied on 20 Feb?","SELECT ROUND(100 * AVG(people > 0)) FROM {S} WHERE day = '2025-02-20' AND station = 'S08'"
+q17,station,standard,percent,"What share of the time was station S03 occupied on 18 Feb?","SELECT ROUND(100 * AVG(people > 0)) FROM {S} WHERE day = '2025-02-18' AND station = 'S03'"
+q18,station,standard,percent,"How often was station O10 occupied on 17 Feb?","SELECT ROUND(100 * AVG(people > 0)) FROM {S} WHERE day = '2025-02-17' AND station = 'O10'"
+q19,station,standard,percent,"What was the occupancy of station S22 on 19 Feb at 8:00?","SELECT ROUND(100 * AVG(people > 0)) FROM {S} WHERE day = '2025-02-19' AND hour = 8 AND station = 'S22'"
+q20,station,standard,station,"Which station was occupied most often on 20 Feb?","SELECT station FROM {S} WHERE day = '2025-02-20' GROUP BY station ORDER BY AVG(people > 0) DESC LIMIT 1"
+q21,station,standard,station,"Which station was used least on 20 Feb?","SELECT station FROM {S} WHERE day = '2025-02-20' GROUP BY station ORDER BY AVG(people > 0) LIMIT 1"
+q22,station,standard,station,"Which station was busiest on 17 Feb?","SELECT station FROM {S} WHERE day = '2025-02-17' GROUP BY station ORDER BY AVG(people > 0) DESC LIMIT 1"
+q23,station,everyday,station,"Which workstation saw the least use on the 19th?","SELECT station FROM {S} WHERE day = '2025-02-19' GROUP BY station ORDER BY AVG(people > 0) LIMIT 1"
+q24,rank_hours,standard,hour,"Which hour had the most people on average on 19 Feb?","SELECT hour FROM {F} WHERE day = '2025-02-19' GROUP BY hour HAVING COUNT(*) >= 10 ORDER BY AVG(headcount) DESC LIMIT 1"
+q25,rank_hours,standard,hour,"Which hour had the fewest people on 21 Feb?","SELECT hour FROM {F} WHERE day = '2025-02-21' GROUP BY hour HAVING COUNT(*) >= 10 ORDER BY AVG(headcount) LIMIT 1"
+q26,rank_hours,standard,hour,"At what hour was the share of seated people highest on 20 Feb?","SELECT hour FROM {F} WHERE day = '2025-02-20' GROUP BY hour HAVING COUNT(*) >= 10 ORDER BY 1.0 * SUM(seated) / SUM(seated + standing) DESC LIMIT 1"
+q27,rank_hours,standard,hour,"Which hour had the lowest station occupancy on 19 Feb?","SELECT hour FROM {F} WHERE day = '2025-02-19' GROUP BY hour HAVING COUNT(*) >= 10 ORDER BY AVG(occupancy) LIMIT 1"
+q28,compare_days,standard,day,"Which day had the highest average number of people?","SELECT day FROM {F} GROUP BY day ORDER BY AVG(headcount) DESC LIMIT 1"
+q29,compare_days,everyday,day,"Which was the emptiest day on the floor?","SELECT day FROM {F} GROUP BY day ORDER BY AVG(headcount) LIMIT 1"
+q30,compare_days,standard,day,"On which day was the share of seated people highest?","SELECT day FROM {F} GROUP BY day ORDER BY 1.0 * SUM(seated) / SUM(seated + standing) DESC LIMIT 1"
+q31,unanswerable,standard,none,"What was the headcount on 24 Feb?",
+q32,unanswerable,standard,none,"How many people were on the floor on 20 Feb at 11:00?",
+q33,unanswerable,standard,none,"What was the mean headcount on 17 Feb at 8:00?",
+q34,unanswerable,standard,none,"Who was sitting at station S08 on 20 Feb?",
+q35,unanswerable,standard,none,"Which worker was the most productive on 19 Feb?",
+q36,unanswerable,standard,none,"How many garments did the line produce on 18 Feb?",
+q37,unanswerable,standard,none,"How many people will be on the floor tomorrow?",
+q38,unanswerable,standard,none,"How often was station S40 occupied on 20 Feb?",
+q39,unanswerable,standard,none,"What was the temperature on the floor on 21 Feb?",
+q40,unanswerable,standard,none,"How many workers were wearing face masks on 20 Feb?",

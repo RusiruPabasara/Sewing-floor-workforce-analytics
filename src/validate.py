@@ -109,6 +109,17 @@ def seated():
                      "95% CI": ""})
     return pd.DataFrame(rows).round(3)
 
+def coverage():
+    d = query("""SELECT d.foot_y, d.height, d.station FROM detections d
+                 JOIN frames f ON f.source = d.source AND f.frame = d.frame
+                 WHERE d.source = 'labels' AND f.period = 'new_layout'""")
+    bands = [0, 250, 350, 450, 600, 800, 1080]
+    d["foot y (px)"] = pd.cut(d["foot_y"].clip(0, 1080), bands, include_lowest=True,
+                              labels=[f"{a}-{b}" for a, b in zip(bands, bands[1:])])
+    out = d.groupby("foot y (px)", observed=True).agg(people=("height", "size"), person_height=("height", "median"),
+                                                      at_a_station=("station", lambda s: s.notna().mean()))
+    out.insert(1, "share of people", out["people"] / out["people"].sum())
+    return out.reset_index().round(3)
 
 def plot_headcount(slots):
     t = slots[slots["split"] == "test"].set_index("slot")
@@ -163,10 +174,12 @@ def main():
     count, slots = headcount()
     occ, per = occupancy()
     seat = seated()
+    cover = coverage()
     count.to_csv(RESULTS / "validation_headcount.csv", index=False)
     occ.to_csv(RESULTS / "validation_occupancy.csv", index=False)
     per.to_csv(RESULTS / "validation_by_station.csv", index=False)
     seat.to_csv(RESULTS / "validation_seated.csv", index=False)
+    cover.to_csv(RESULTS / "validation_coverage.csv", index=False)
     plot_headcount(slots)
     plot_stations(per)
 
@@ -174,7 +187,9 @@ def main():
     print("\n2. Station occupancy:\n" + occ.to_string(index=False))
     print("\n3. Test day, every station (weakest first):\n" + per.to_string(index=False))
     print("\n4. Seated share on the test day:\n" + seat.to_string(index=False))
-    print("\nSaved 4 tables in docs/results and 2 figures in docs/figures")
+    print("\n5. New layout, hand-labelled people from the back (top of frame) to the front:\n"
+          + cover.to_string(index=False))
+    print("\nSaved 5 tables in docs/results and 2 figures in docs/figures")
 
 
 if __name__ == "__main__":
