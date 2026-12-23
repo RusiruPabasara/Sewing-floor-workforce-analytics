@@ -1,23 +1,13 @@
-"""Dashboard of the sewing-floor results in data/processed/floor.db, built with Streamlit.
+"""Streamlit dashboard for the results in data/processed/floor.db.
 
-For the day picked in the sidebar it shows
-  KPI tiles      mean and highest number of people, share of stations occupied, share of people seated
-  Over the day   people on the floor and stations occupied per 10 minutes, seated share per hour
-  Stations       a floor map, a station x hour heatmap and a timeline of each station (empty / seated / standing)
-  Frames         one camera frame with the people found, their posture and the stations
-  All days       the five days side by side
-  Model check    how close the pipeline is to the hand labels (from src/validate.py and src/train_posture.py)
-  Ask the data   questions in plain English, answered by the assistant (src/assistant)
-The numbers use the same definitions as src/metrics.py. The dashboard only reads the database.
-Every camera frame is blurred so nobody can be recognised. It measures presence and posture only,
-never how much a person produces, and it never follows a person from frame to frame.
-
-Run from the repo root:
-    .venv/Scripts/streamlit run app/dashboard.py
+Tabs: Overview, Workstations, Camera, Compare days and Accuracy, plus a button that opens the assistant.
+Every camera frame is blurred, and only presence and posture are shown.
 """
 import io
 import os
+import re
 import sys
+import threading
 from pathlib import Path
 
 import altair as alt
@@ -37,24 +27,95 @@ sys.path.insert(0, str(ROOT / "src"))
 from db import DB, query                         # noqa: E402  (needs src on the path first)
 from stations import load_stations, stations_by_period   # noqa: E402
 
-SOURCE = "model"            # detector + posture model ('labels' = hand-labelled boxes, only for checking)
+TITLE = "Sewing Floor Analysis Dashboard"
+ASSISTANT = "Sewing Floor Assistant"
+SOURCE = "model"            # detector + posture model ('labels' = hand-labelled boxes, used in src/validate.py)
 IMAGES = Path("data/raw/train/images")
 RESULTS, FIGURES = Path("docs/results"), Path("docs/figures")
-REF_FRAMES = {"old_layout": 300, "new_layout": 2000}      # background frames of the station map
+REF_FRAMES = {"old_layout": 300, "new_layout": 2000}      # background frames of the workstation map
 BLUR_SIGMA = 8              # strong enough that no face can be recognised
 FRAME_SECONDS = 20          # one kept frame stands for about 20 seconds
-BLUE, ORANGE, GREY = "#257de0", "#f47230", "#c2c2c2"
-RAMP = ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]   # light = rarely occupied, dark = always
-SERIES = {"pipeline": BLUE, "hand labels": ORANGE}
-STATE_COLORS = {"empty": "#e7e7e7", "seated": BLUE, "standing": ORANGE}
-DAY_COLORS = [BLUE, ORANGE, "#00b894", "#f2a600", "#ee7fac"]    # fixed order, one colour per day
-POSTURE_BGR = {"seated": (224, 125, 37), "standing": (48, 114, 244)}   # BLUE and ORANGE for OpenCV
+
+# colours: white cards on a light grey page, green for the data, orange for standing
+GREEN, GREEN_DARK, GREEN_LIGHT, ORANGE = "#2e9d5f", "#1e6b43", "#e8f5ee", "#f59f00"
+INK, INK_2, MUTED, RULE = "#1f2421", "#3d4540", "#6b746f", "#e3e8e5"
+FONT = "Source Sans, sans-serif"                                    # the font of the rest of the page
+RAMP = ["#eef6f1", "#c3e3cf", "#86c79e", "#3f9b65", "#1b5e3a"]      # light = rarely used, dark green = always
+STATE_COLORS = {"empty": "#e6e9e7", "sitting": GREEN_DARK, "standing": ORANGE}
+STATE_NAMES = {"empty": "empty", "seated": "sitting", "standing": "standing"}
+OTHER_DAYS = "#c9cfcb"
+BOX_BGR = {"seated": (113, 191, 47), "standing": (0, 159, 245)}     # boxes: green #2fbf71 sitting, orange standing
+
 PERIODS = {"old_layout": "old layout", "pre_shift": "before the shift", "changeover": "changeover",
            "new_layout": "new layout"}
 SPLITS = {"train": "training day", "val": "validation day", "test": "test day"}
-HAND_LABELS = "Show the hand labels (answer key, not used for training)"
+PARTS = {"Morning": (0, 11), "Afternoon": (12, 23)}                  # hours; the video has two sessions a day
+SUGGESTIONS = ["How many people were on the floor on average on 20 Feb at 8:00?",
+               "Which station was used least on 20 Feb?",
+               "Which hour was the busiest on 19 Feb?"]
 
-st.set_page_config(page_title="Sewing floor analytics", layout="wide")
+CSS = """
+<style>
+div[data-testid="stMainBlockContainer"] {padding-top: 1.6rem; padding-bottom: 7rem; max-width: 1440px;}
+header[data-testid="stHeader"] {background: transparent;}
+
+.sf-icon {font-family: "Material Symbols Rounded"; font-weight: normal; font-style: normal; font-size: 1.2em;
+          line-height: 1; vertical-align: -.2em; margin-right: .35rem; color: #2e9d5f;
+          font-feature-settings: "liga"; -webkit-font-feature-settings: "liga";}
+.sf-header {display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: #fff;
+            border-radius: 12px; border-top: 4px solid #2e9d5f; padding: 1rem 1.3rem; margin-bottom: .4rem;
+            box-shadow: 0 1px 3px rgba(16, 40, 28, .08);}
+.sf-brand {display: flex; align-items: center; gap: .9rem;}
+.sf-logo {font-family: "Material Symbols Rounded"; font-size: 1.9rem; color: #fff; background: #2e9d5f;
+          border-radius: 10px; width: 3rem; height: 3rem; display: flex; align-items: center;
+          justify-content: center; font-feature-settings: "liga"; -webkit-font-feature-settings: "liga";}
+.sf-title {font-size: 1.7rem; font-weight: 700; color: #1f2421; line-height: 1.15;}
+.sf-sub {color: #6b746f; font-size: .92rem; margin-top: .2rem;}
+.sf-tag {font-size: .8rem; color: #1e6b43; background: #e8f5ee; border-radius: 999px; padding: .3rem .8rem;
+         white-space: nowrap;}
+.sf-chips {display: flex; flex-wrap: wrap; gap: .4rem; margin: .1rem 0 .2rem 0;}
+.sf-chip {background: #fff; border: 1px solid #e3e8e5; border-radius: 999px; padding: .15rem .75rem;
+          font-size: .82rem; color: #3d4540;}
+.sf-chip b {color: #1e6b43;}
+
+.st-key-filters, div[class*="st-key-panel_"] {background: #fff; border-radius: 12px;
+                                              box-shadow: 0 1px 3px rgba(16, 40, 28, .06);}
+div[class*="st-key-panel_"] [data-testid="stIconMaterial"] {color: #2e9d5f;}
+div[data-testid="stMetric"] {background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(16, 40, 28, .06);}
+div[data-testid="stMetricLabel"] [data-testid="stIconMaterial"] {color: #2e9d5f;}
+div[data-testid="stMetricValue"] {color: #1f2421; font-weight: 700;}
+
+.sf-card {background: #fff; border: 1px solid #e3e8e5; border-radius: 12px; padding: .85rem 1.1rem;
+          margin-bottom: .6rem; box-shadow: 0 1px 3px rgba(16, 40, 28, .06);}
+.sf-card-label {font-size: .85rem; color: #3d4540;}
+.sf-card-value {font-size: 1.8rem; font-weight: 700; color: #1f2421; line-height: 1.25; margin-top: .15rem;}
+.sf-card-note {font-size: .8rem; color: #6b746f;}
+.sf-note {background: #e8f5ee; border-left: 4px solid #2e9d5f; padding: .75rem 1rem; border-radius: 6px;
+          color: #1f2421; font-size: .92rem; margin: .2rem 0 1rem 0;}
+.sf-key {font-size: .85rem; color: #3d4540; line-height: 2;}
+.sf-swatch {display: inline-block; width: .95rem; height: .95rem; vertical-align: -.15rem; margin-right: .4rem;
+            border-radius: 3px; border: 3px solid;}
+.sf-footer {color: #8a938e; font-size: .8rem; border-top: 1px solid #e3e8e5; margin-top: 2rem; padding-top: .6rem;}
+
+.stTabs [data-baseweb="tab-list"] {gap: .3rem; background: #fff; border-radius: 12px; padding: .35rem .5rem;
+                                   box-shadow: 0 1px 3px rgba(16, 40, 28, .06);}
+.stTabs [data-baseweb="tab"] {height: 2.5rem; padding: 0 1rem; border-radius: 8px;}
+.stTabs [data-baseweb="tab"] p {font-size: .98rem; font-weight: 600; color: #6b746f;}
+.stTabs [aria-selected="true"] {background: #e8f5ee;}
+.stTabs [aria-selected="true"] p, .stTabs [aria-selected="true"] [data-testid="stIconMaterial"] {color: #1e6b43;}
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {display: none;}
+
+.st-key-chat_open {position: fixed; right: 2rem; bottom: 2rem; z-index: 1000; width: auto !important;}
+.st-key-chat_open button {background: #1e6b43; color: #fff; border: 1px solid #1e6b43; border-radius: 999px;
+                          padding: .75rem 1.4rem; box-shadow: 0 8px 24px rgba(16, 40, 28, .3);}
+.st-key-chat_open button:hover, .st-key-chat_open button:focus:not(:active) {background: #2e9d5f; color: #fff;
+                                                                              border-color: #2e9d5f;}
+.st-key-chat_open button p {font-weight: 600; font-size: 1rem;}
+</style>
+"""
+
+st.set_page_config(page_title=TITLE, page_icon=":material/factory:", layout="wide",
+                   initial_sidebar_state="collapsed")
 
 
 # ---------- reading the database (cached, so each query runs once) ----------
@@ -66,15 +127,15 @@ def load_days():
 
 
 @st.cache_data
-def load_frames(day, source=SOURCE):
-    """every frame of a day: time, layout period, people found and station occupancy
+def load_frames(day):
+    """every frame of a day: time, layout period, people found and workstation occupancy
     (= stations with someone at them / stations in that layout; there are none before the shift)"""
     f = query("""SELECT f.frame, f.file, f.ts, f.hour, f.period, f.headcount, f.seated, f.standing,
                         o.stations, o.occupied
                  FROM frames f
                  LEFT JOIN (SELECT frame, COUNT(*) AS stations, SUM(people > 0) AS occupied
                             FROM station_occupancy WHERE source = ? GROUP BY frame) o ON o.frame = f.frame
-                 WHERE f.source = ? AND f.day = ? ORDER BY f.ts""", (source, source, day))
+                 WHERE f.source = ? AND f.day = ? ORDER BY f.ts""", (SOURCE, SOURCE, day))
     f["ts"] = pd.to_datetime(f["ts"])
     f["occupancy"] = f["occupied"] / f["stations"]
     return f
@@ -105,9 +166,9 @@ def load_station_states(day):
 
 
 @st.cache_data
-def load_people(frame, source):
+def load_people(frame):
     return query("SELECT x1, y1, x2, y2, posture, station FROM detections WHERE source = ? AND frame = ?",
-                 (source, frame))
+                 (SOURCE, frame))
 
 
 @st.cache_data
@@ -120,6 +181,24 @@ def load_result(name):
     """a table from docs/results (made by src/validate.py and src/train_posture.py), or None if missing"""
     path = RESULTS / f"{name}.csv"
     return pd.read_csv(path) if path.exists() else None
+
+
+@st.cache_resource
+def warm_up_assistant():
+    """load the language model and its tool list once, in the background, when the dashboard starts:
+    the first question then does not wait for the model to load (which can pass the 90 s limit)"""
+    def run():
+        try:
+            import ollama
+            from assistant.agent import KEEP_ALIVE, MODEL, OPTIONS, SYSTEM
+            from assistant.tools import TOOLS
+            ollama.Client(timeout=600).chat(model=MODEL, options=OPTIONS, keep_alive=KEEP_ALIVE, tools=TOOLS,
+                                            messages=[{"role": "system", "content": SYSTEM},
+                                                      {"role": "user", "content": "Reply with OK."}])
+        except Exception:                    # Ollama not running: the assistant falls back to its fixed rules
+            pass
+    threading.Thread(target=run, daemon=True).start()
+    return True
 
 
 # ---------- numbers (same definitions as src/metrics.py) ----------
@@ -139,6 +218,22 @@ def per_10min(f):
     return out
 
 
+def per_hour_sitting(f):
+    h = f.groupby("hour").agg(seated=("seated", "sum"), standing=("standing", "sum")).reset_index()
+    h["people"] = h["seated"] + h["standing"]
+    h["seated_share"] = h["seated"] / h["people"]
+    return h
+
+
+def video_gaps(slots):
+    """the times with no video (over 30 minutes between two 10-minute slots), shaded in the charts"""
+    t = sorted(pd.to_datetime(slots["slot"]).drop_duplicates())
+    gaps = [(a + pd.Timedelta(minutes=10), b) for a, b in zip(t, t[1:]) if b - a > pd.Timedelta(minutes=30)]
+    g = pd.DataFrame(gaps, columns=["start", "end"])
+    g["middle"] = g["start"] + (g["end"] - g["start"]) / 2
+    return g
+
+
 def state_bars(states):
     """join frames in a row with the same state into one bar; a gap of over 2 minutes (no video) ends a bar"""
     s = states.sort_values(["station", "ts"]).copy()
@@ -148,6 +243,7 @@ def state_bars(states):
     bars = (s.groupby(["station", "bar", "state"])
              .agg(start=("ts", "first"), end=("ts", "last"), frames=("frame", "size")).reset_index())
     bars["end"] += pd.Timedelta(seconds=FRAME_SECONDS)
+    bars["state"] = bars["state"].map(STATE_NAMES)
     return bars
 
 
@@ -155,67 +251,113 @@ def hour_label(h):
     return f"{int(h):02d}:00"
 
 
-# ---------- charts ----------
-
-def time_chart(data, y, title, fmt, tooltip):
-    """one line per series over the day (10-minute values); hover a point for its numbers"""
-    many = data["series"].nunique() > 1
-    color = alt.Color("series:N", title=None, scale=alt.Scale(domain=list(SERIES), range=list(SERIES.values())),
-                      legend=alt.Legend(orient="top") if many else None)
-    return (alt.Chart(data)
-            .mark_line(strokeWidth=2, point=alt.OverlayMarkDef(filled=True, size=40))
-            .encode(x=alt.X("slot:T", title=None, axis=alt.Axis(format="%H:%M")),
-                    y=alt.Y(f"{y}:Q", title=title, axis=alt.Axis(format=fmt)),
-                    color=color, detail="session:N", tooltip=tooltip)
-            .properties(height=260))
+def pct(x):
+    return "–" if pd.isna(x) else f"{x:.0%}"
 
 
-def seated_chart(f):
-    h = f.groupby("hour").agg(seated=("seated", "sum"), standing=("standing", "sum")).reset_index()
-    h["people"] = h["seated"] + h["standing"]
-    h["seated_share"] = h["seated"] / h["people"]
+# ---------- charts (one look for all: green data, light grid, grey text) ----------
+
+def look(chart, height):
+    return (chart.properties(height=height)
+            .configure(font=FONT, background="#ffffff")
+            .configure_view(stroke=None)
+            .configure_axis(labelColor=INK_2, titleColor=MUTED, labelFontSize=12, titleFontSize=12,
+                            titleFontWeight="normal", gridColor="#edf0ee", domainColor="#c9cfcb",
+                            tickColor="#c9cfcb")
+            .configure_legend(labelColor=INK_2, labelFontSize=12, titleColor=MUTED))
+
+
+def show(chart):
+    st.altair_chart(chart, use_container_width=True, theme=None)
+
+
+def time_chart(data, y, title, fmt, tooltip, height=280):
+    """a green line over the day (10-minute values) with a light area under it; no-video times shaded"""
+    base = alt.Chart(data).encode(x=alt.X("slot:T", title=None, axis=alt.Axis(format="%H:%M", grid=False)),
+                                  y=alt.Y(f"{y}:Q", title=title, axis=alt.Axis(format=fmt), stack=None),
+                                  detail="session:N")
+    area = base.mark_area(color=GREEN, opacity=0.12)
+    line = (base.mark_line(color=GREEN_DARK, strokeWidth=2,
+                           point=alt.OverlayMarkDef(filled=True, size=26, color=GREEN_DARK))
+            .encode(tooltip=tooltip))
+    gaps = video_gaps(data)
+    if gaps.empty:
+        return look(area + line, height)
+    band = alt.Chart(gaps).mark_rect(color="#f3f5f4").encode(x="start:T", x2="end:T")
+    text = (alt.Chart(gaps).mark_text(color=MUTED, fontSize=12, baseline="top")
+            .encode(x="middle:T", y=alt.value(8), text=alt.value("no video")))
+    return look(band + text + area + line, height)
+
+
+def sitting_chart(f, height=280):
+    """share of people sitting each hour (green bars) and over the whole period picked (dashed line)"""
+    h = per_hour_sitting(f)
     h["hour"] = h["hour"].map(hour_label)
-    return (alt.Chart(h)
-            .mark_bar(color=BLUE, cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=28)
+    whole = pd.DataFrame({"share": [h["seated"].sum() / h["people"].sum()]})
+    bars = (alt.Chart(h)
+            .mark_bar(color=GREEN, cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=26)
             .encode(x=alt.X("hour:O", title=None, axis=alt.Axis(labelAngle=0)),
-                    y=alt.Y("seated_share:Q", title="People seated", scale=alt.Scale(domain=[0, 1]),
+                    y=alt.Y("seated_share:Q", title="People sitting", scale=alt.Scale(domain=[0, 1]),
                             axis=alt.Axis(format="%")),
                     tooltip=[alt.Tooltip("hour:O", title="Hour"),
-                             alt.Tooltip("seated_share:Q", title="Seated", format=".0%"),
-                             alt.Tooltip("people:Q", title="People seen (all frames)")])
-            .properties(height=260))
+                             alt.Tooltip("seated_share:Q", title="Sitting", format=".0%"),
+                             alt.Tooltip("people:Q", title="People seen (all snapshots)")]))
+    rule = (alt.Chart(whole).mark_rule(color=INK, strokeWidth=1.5, strokeDash=[5, 3])
+            .encode(y="share:Q", tooltip=[alt.Tooltip("share:Q", title="Whole period", format=".0%")]))
+    return look(bars + rule, height)
 
 
 def heatmap(heat):
-    return (alt.Chart(heat)
-            .mark_rect(stroke="white", strokeWidth=2)
-            .encode(x=alt.X("hour:O", title=None, axis=alt.Axis(labelAngle=0, orient="top")),
-                    y=alt.Y("station:N", title=None, sort=sorted(heat["station"].unique()),
-                            axis=alt.Axis(labelOverlap=False)),
-                    color=alt.Color("occupied_share:Q", title="Occupied", legend=alt.Legend(format="%"),
-                                    scale=alt.Scale(domain=[0, 1], range=RAMP)),
-                    tooltip=[alt.Tooltip("station:N", title="Station"), alt.Tooltip("hour:O", title="Hour"),
-                             alt.Tooltip("occupied_share:Q", title="Occupied", format=".0%"),
-                             alt.Tooltip("people_mean:Q", title="Mean people", format=".2f"),
-                             alt.Tooltip("frames:Q", title="Frames")])
-            .properties(height=22 * heat["station"].nunique()))
+    return look(alt.Chart(heat)
+                .mark_rect(stroke="white", strokeWidth=2)
+                .encode(x=alt.X("hour:O", title=None, axis=alt.Axis(labelAngle=0, orient="top")),
+                        y=alt.Y("station:N", title=None, sort=sorted(heat["station"].unique()),
+                                axis=alt.Axis(labelOverlap=False)),
+                        color=alt.Color("occupied_share:Q", title="In use",
+                                        legend=alt.Legend(format="%", orient="bottom", gradientLength=180),
+                                        scale=alt.Scale(domain=[0, 1], range=RAMP)),
+                        tooltip=[alt.Tooltip("station:N", title="Workstation"),
+                                 alt.Tooltip("hour:O", title="Hour"),
+                                 alt.Tooltip("occupied_share:Q", title="In use", format=".0%"),
+                                 alt.Tooltip("people_mean:Q", title="Average people", format=".2f"),
+                                 alt.Tooltip("frames:Q", title="Snapshots")]),
+                22 * heat["station"].nunique())
 
 
 def timeline(bars):
-    """one row per station over the day: empty (grey), someone seated (blue), someone standing (orange)"""
-    return (alt.Chart(bars)
-            .mark_bar()
-            .encode(x=alt.X("start:T", title=None, axis=alt.Axis(format="%H:%M")), x2="end:T",
-                    y=alt.Y("station:N", title=None, sort=sorted(bars["station"].unique()),
-                            scale=alt.Scale(paddingInner=0.25), axis=alt.Axis(labelOverlap=False)),
-                    color=alt.Color("state:N", title=None, legend=alt.Legend(orient="top"),
-                                    scale=alt.Scale(domain=list(STATE_COLORS), range=list(STATE_COLORS.values()))),
-                    tooltip=[alt.Tooltip("station:N", title="Station"), alt.Tooltip("state:N", title="State"),
-                             alt.Tooltip("start:T", title="From", format="%H:%M:%S"),
-                             alt.Tooltip("end:T", title="To", format="%H:%M:%S"),
-                             alt.Tooltip("frames:Q", title="Frames")])
-            .properties(height=22 * bars["station"].nunique())
-            .interactive(bind_y=False))
+    """one row per workstation over the day: empty (light grey), someone sitting (green), someone standing (orange)"""
+    chart = (alt.Chart(bars)
+             .mark_bar()
+             .encode(x=alt.X("start:T", title=None, axis=alt.Axis(format="%H:%M")), x2="end:T",
+                     y=alt.Y("station:N", title=None, sort=sorted(bars["station"].unique()),
+                             scale=alt.Scale(paddingInner=0.3), axis=alt.Axis(labelOverlap=False, grid=False)),
+                     color=alt.Color("state:N", title=None, legend=alt.Legend(orient="top"),
+                                     scale=alt.Scale(domain=list(STATE_COLORS), range=list(STATE_COLORS.values()))),
+                     tooltip=[alt.Tooltip("station:N", title="Workstation"), alt.Tooltip("state:N", title="State"),
+                              alt.Tooltip("start:T", title="From", format="%H:%M:%S"),
+                              alt.Tooltip("end:T", title="To", format="%H:%M:%S"),
+                              alt.Tooltip("frames:Q", title="Snapshots")])
+             .interactive(bind_y=False))
+    return look(chart, 22 * bars["station"].nunique())
+
+
+def days_chart(hourly, picked):
+    """average people per hour on every day: the day picked at the top in green, the others in light grey"""
+    hourly = hourly.assign(line=hourly["day"] + " " + hourly["session"])
+    hours = alt.Axis(tickMinStep=1, labelExpr="(datum.value < 10 ? '0' : '') + datum.value + ':00'")
+    base = alt.Chart(hourly).encode(
+        x=alt.X("hour:Q", title=None, scale=alt.Scale(domain=[6, 17]), axis=hours),
+        y=alt.Y("headcount:Q", title="Average people on the floor"), detail="line:N",
+        tooltip=[alt.Tooltip("day:N", title="Day"), alt.Tooltip("hour:Q", title="Hour"),
+                 alt.Tooltip("headcount:Q", title="Average people", format=".1f")])
+    others = (base.transform_filter(alt.datum.day != picked)
+              .mark_line(color=OTHER_DAYS, strokeWidth=1.5, point=alt.OverlayMarkDef(color=OTHER_DAYS, size=22)))
+    chosen = (base.transform_filter(alt.datum.day == picked)
+              .mark_line(color=GREEN_DARK, strokeWidth=3, point=alt.OverlayMarkDef(color=GREEN_DARK, size=50)))
+    end = hourly[hourly["day"] == picked].sort_values("hour").tail(1)
+    label = (alt.Chart(end).mark_text(align="left", dx=8, fontSize=12, fontWeight="bold", color=GREEN_DARK)
+             .encode(x="hour:Q", y="headcount:Q", text="day:N"))
+    return look(others + chosen + label, 320)
 
 
 def frame_file(frame):
@@ -224,108 +366,181 @@ def frame_file(frame):
 
 @st.cache_data
 def station_map(shares, layout):
-    """blurred reference frame with each station coloured by how often someone was at it (PNG bytes)"""
+    """blurred grey reference frame with each workstation shaded green by how often someone was at it (PNG)"""
     polygons = {s["id"]: s["polygon"] for s in load_stations()}
-    img = cv2.imread(str(frame_file(REF_FRAMES[layout])))
+    img = cv2.cvtColor(cv2.imread(str(frame_file(REF_FRAMES[layout]))), cv2.COLOR_BGR2GRAY)
     img = cv2.GaussianBlur(img, (0, 0), 12)
-    img = (0.55 * img + 0.45 * 255).astype(np.uint8)          # lighter, so the stations stand out
-    cmap = LinearSegmentedColormap.from_list("occupied", RAMP)
+    img = (0.45 * img + 0.55 * 255).astype(np.uint8)          # light grey, so the workstations stand out
+    cmap = LinearSegmentedColormap.from_list("in_use", RAMP)
 
     fig = Figure(figsize=(9.6, 6.0))
     ax = fig.subplots()
-    ax.imshow(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    ax.imshow(img, cmap="gray", vmin=0, vmax=255)
     for station, share in shares.items():
         poly = polygons[station]
-        ax.add_patch(PolygonPatch(poly, closed=True, facecolor=cmap(share), edgecolor="white", lw=1, alpha=0.9))
+        ax.add_patch(PolygonPatch(poly, closed=True, facecolor=cmap(share), edgecolor=INK, lw=0.7))
         cx, cy = np.mean(poly, axis=0)
         ax.text(cx, cy, f"{station}\n{share:.0%}", ha="center", va="center", fontsize=6.5, linespacing=1.1,
-                color="white" if share > 0.5 else "#191919")
+                color="white" if share > 0.55 else INK, fontweight="bold")
     ax.axis("off")
     bar = fig.colorbar(ScalarMappable(Normalize(0, 1), cmap), ax=ax, orientation="horizontal",
                        fraction=0.04, pad=0.02, format=PercentFormatter(1))
-    bar.set_label("share of frames with someone at the station", fontsize=8, color="#666666")
-    bar.ax.tick_params(labelsize=7, colors="#666666")
-    bar.outline.set_visible(False)
+    bar.set_label("share of snapshots with someone at the workstation", fontsize=8, color=MUTED)
+    bar.ax.tick_params(labelsize=7, colors=MUTED)
+    bar.outline.set_edgecolor(RULE)
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
     return buf.getvalue()
 
 
 @st.cache_data
-def frame_image(frame, file, period, with_labels):
-    """one camera frame, blurred, with the stations and the people found (seated blue, standing orange)"""
+def frame_image(frame, file, period):
+    """one camera frame, blurred and partly faded to grey, with the workstations and the people found
+    (green box = sitting, orange box = standing, dot = foot point)"""
     img = cv2.GaussianBlur(cv2.imread(str(IMAGES / file)), (0, 0), BLUR_SIGMA)
-    people = load_people(frame, SOURCE)
+    grey = cv2.cvtColor(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    img = cv2.addWeighted(img, 0.45, grey, 0.55, 0)                 # less colour, so the boxes stand out
+    people = load_people(frame)
     occupied = set(people["station"].dropna())
 
     shade = img.copy()
     for s in stations_in(period):
         if s["id"] in occupied:
             cv2.fillPoly(shade, [np.array(s["polygon"], np.int32)], (255, 255, 255))
-    img = cv2.addWeighted(shade, 0.3, img, 0.7, 0)                 # occupied stations a bit lighter
+    img = cv2.addWeighted(shade, 0.3, img, 0.7, 0)                 # workstations in use a bit lighter
     for s in stations_in(period):
         pts = np.array(s["polygon"], np.int32)
-        cv2.polylines(img, [pts], True, (235, 235, 235), 2)
+        cv2.polylines(img, [pts], True, (210, 210, 210), 1)
         cx, cy = pts.mean(axis=0).astype(int)
         for color, width in [((40, 40, 40), 5), ((255, 255, 255), 2)]:      # white text with a dark edge
             cv2.putText(img, s["id"], (cx - 18, cy + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, width)
 
-    if with_labels:
-        for p in load_people(frame, "labels").itertuples():
-            cv2.rectangle(img, (int(p.x1), int(p.y1)), (int(p.x2), int(p.y2)), (255, 255, 255), 2)
     for p in people.itertuples():
-        color = POSTURE_BGR.get(p.posture, (160, 160, 160))
-        cv2.rectangle(img, (int(p.x1), int(p.y1)), (int(p.x2), int(p.y2)), color, 4)
-        cv2.circle(img, (int((p.x1 + p.x2) / 2), int(p.y2)), 7, color, -1)     # foot point
+        color = BOX_BGR.get(p.posture, (170, 170, 170))
+        corners = (int(p.x1), int(p.y1)), (int(p.x2), int(p.y2))
+        cv2.rectangle(img, *corners, (35, 35, 35), 8)             # thin dark edge: the box shows on any background
+        cv2.rectangle(img, *corners, color, 5)
+        foot = (int((p.x1 + p.x2) / 2), int(p.y2))
+        cv2.circle(img, foot, 9, (35, 35, 35), -1)
+        cv2.circle(img, foot, 6, color, -1)
     img = cv2.resize(img, (1280, 720), interpolation=cv2.INTER_AREA)
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
 
 # ---------- page parts ----------
 
-def kpi_tiles(f):
-    k = summarise(f)
+def html(text):
+    st.markdown(text, unsafe_allow_html=True)
+
+
+def icon(name):
+    return f'<span class="sf-icon">{name}</span>'
+
+
+def card(label, value, note="", icon_name=None):
+    html(f'<div class="sf-card"><div class="sf-card-label">{icon(icon_name) if icon_name else ""}{label}</div>'
+         f'<div class="sf-card-value">{value}</div><div class="sf-card-note">{note}</div></div>')
+
+
+def panel(title, how="", icon_name="insights"):
+    """a white card with an icon, a title and one line on how to read what is inside"""
+    box = st.container(border=True, key="panel_" + re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_"))
+    box.markdown(f"**:material/{icon_name}: {title}**")
+    if how:
+        box.caption(how)
+    return box
+
+
+def header():
+    html(f'<div class="sf-header"><div class="sf-brand"><span class="sf-logo">factory</span><div>'
+         f'<div class="sf-title">{TITLE}</div>'
+         '<div class="sf-sub">People, sitting and standing, and workstation use on one sewing floor · '
+         'one CCTV camera · 17–21 Feb 2025</div></div></div>'
+         f'<div class="sf-tag">{icon("lock")}Blurred video · nobody is identified</div></div>')
+
+
+def filters(days):
+    """the filter bar: day, part of the day and time window (frames before the shift are always left out)"""
+    names = {d.day: f"{pd.Timestamp(d.day):%a %d %b}" for d in days.itertuples()}
+    box = st.container(border=True, key="filters")
+    c_day, c_part, c_time = box.columns([2.2, 2.4, 3.6], vertical_alignment="bottom")
+
+    test_day = list(days["split"]).index("test") if "test" in set(days["split"]) else 0
+    day = c_day.selectbox(":material/calendar_today: Day", list(days["day"]), index=test_day, format_func=names.get)
+    frames = load_frames(day)
+    frames = frames[frames["period"] != "pre_shift"]
+
+    here = [p for p, (a, b) in PARTS.items() if frames["hour"].between(a, b).any()]
+    options = (["Whole day"] if len(here) > 1 else []) + here
+    with c_part:
+        part = st.segmented_control(":material/wb_sunny: Part of the day", options, default=options[0],
+                                    key=f"part_{day}") or options[0]
+    if part in PARTS:
+        frames = frames[frames["hour"].between(*PARTS[part])]
+
+    first, last = int(frames["hour"].min()), int(frames["hour"].max()) + 1
+    with c_time:
+        if last - first > 1:
+            hours = st.slider(":material/schedule: Time window", first, last, (first, last), format="%d:00",
+                              key=f"hours_{day}_{part}")
+        else:
+            hours = (first, last)
+            st.text_input(":material/schedule: Time window", f"{first:02d}:00–{last:02d}:00", disabled=True)
+    frames = frames[frames["hour"].between(hours[0], hours[1] - 1)]
+    return day, names[day], frames
+
+
+def chips(day_name, split, f):
+    layouts = ", ".join(PERIODS[p] for p in PERIODS if p in set(f["period"]))
+    items = [f"<b>{day_name} 2025</b>", SPLITS[split], layouts, f"{f['ts'].min():%H:%M}–{f['ts'].max():%H:%M}",
+             f"{len(f)} snapshots · one every ~20 s"]
+    html('<div class="sf-chips">' + "".join(f'<span class="sf-chip">{i}</span>' for i in items) + "</div>")
+
+
+def kpi_cards(f):
+    k, slots, sitting = summarise(f), per_10min(f), per_hour_sitting(f)
     cols = st.columns(4)
-    cols[0].metric("People on the floor (mean)", f"{k['headcount']:.1f}", border=True,
-                   help="Mean number of people the detector found per frame.")
-    cols[1].metric("Most people in one frame", f"{k['headcount_max']:.0f}", border=True)
-    cols[2].metric("Stations occupied", "–" if np.isnan(k["occupancy"]) else f"{k['occupancy']:.0%}", border=True,
-                   help="Share of the stations of that layout with at least one person, mean over the frames.")
-    cols[3].metric("People seated", f"{k['seated_share']:.0%}", border=True,
-                   help="Seated people / all people found (posture model).")
+    cols[0].metric(":material/groups: Average people on the floor", f"{k['headcount']:.1f}", border=True,
+                   chart_data=slots["headcount"].round(1).tolist(), chart_type="area",
+                   help="Average number of people seen in one camera snapshot (one every ~20 s). "
+                        "The small chart shows it through the period, every 10 minutes.")
+    cols[1].metric(":material/trending_up: Busiest moment", f"{k['headcount_max']:.0f} people", border=True,
+                   chart_data=slots["headcount_max"].tolist(), chart_type="bar",
+                   help="The most people seen in one snapshot.")
+    cols[2].metric(":material/chair: Workstations in use", pct(k["occupancy"]), border=True,
+                   chart_data=slots["occupancy"].dropna().round(3).tolist(), chart_type="area",
+                   help="Share of the workstations with someone at them, on average.")
+    cols[3].metric(":material/event_seat: People sitting", pct(k["seated_share"]), border=True,
+                   chart_data=sitting["seated_share"].round(3).tolist(), chart_type="bar",
+                   help="Share of the people seen who were sitting (the rest were standing), each hour.")
 
 
-def over_the_day(f, day, checkable):
-    with_labels = checkable and st.checkbox(HAND_LABELS, key="labels_over_the_day")
-    slots = per_10min(f).assign(series="pipeline")
-    if with_labels:
-        lab = load_frames(day, "labels")
-        lab = lab[lab["frame"].isin(f["frame"])]
-        slots = pd.concat([slots, per_10min(lab).assign(series="hand labels")])
-    tip = [alt.Tooltip("series:N", title="Source"), alt.Tooltip("slot:T", title="From", format="%H:%M"),
-           alt.Tooltip("headcount:Q", title="Mean people", format=".1f"),
-           alt.Tooltip("headcount_max:Q", title="Most people"), alt.Tooltip("frames:Q", title="Frames")]
-    st.markdown("**People on the floor** · mean per 10 minutes")
-    st.altair_chart(time_chart(slots, "headcount", "People", "d", tip), use_container_width=True)
+def overview_tab(f):
+    slots = per_10min(f)
+    with panel("Average people on the floor", "Every 10 minutes. Point at a dot to see the numbers; the grey "
+               "area had no video.", "groups"):
+        tip = [alt.Tooltip("slot:T", title="From", format="%H:%M"),
+               alt.Tooltip("headcount:Q", title="Average people", format=".1f"),
+               alt.Tooltip("headcount_max:Q", title="Most people"), alt.Tooltip("frames:Q", title="Snapshots")]
+        show(time_chart(slots, "headcount", "People", "d", tip))
 
     left, right = st.columns(2)
     with left:
-        st.markdown("**Stations occupied** · mean per 10 minutes")
-        occ = slots[slots["series"] == "pipeline"].dropna(subset=["occupancy"])
-        tip = [alt.Tooltip("slot:T", title="From", format="%H:%M"),
-               alt.Tooltip("occupancy:Q", title="Stations occupied", format=".0%")]
-        st.altair_chart(time_chart(occ, "occupancy", "Stations occupied", "%", tip), use_container_width=True)
+        with panel("Workstations in use", "Share of the workstations with someone at them, every 10 minutes.",
+                   "chair"):
+            occ = slots.dropna(subset=["occupancy"])
+            tip = [alt.Tooltip("slot:T", title="From", format="%H:%M"),
+                   alt.Tooltip("occupancy:Q", title="Workstations in use", format=".0%")]
+            show(time_chart(occ, "occupancy", "Workstations in use", "%", tip, height=260))
     with right:
-        st.markdown("**People seated** · per hour")
-        st.altair_chart(seated_chart(f), use_container_width=True)
+        with panel("People sitting", f"Share of the people seen who were sitting, each hour. Dashed line = the "
+                   f"whole period ({pct(summarise(f)['seated_share'])}).", "event_seat"):
+            show(sitting_chart(f, height=260))
 
 
 def stations_tab(f, day):
     sf = load_station_frames(day)
     sf = sf[sf["frame"].isin(f["frame"])].assign(occupied=lambda d: d["people"] > 0)
-    if sf.empty:
-        st.info("No stations in the frames picked (before the shift there are no stations).")
-        return
     per_station = (sf.groupby("station").agg(occupied_share=("occupied", "mean"), people_mean=("people", "mean"),
                                              frames=("frame", "size")).reset_index())
     heat = (sf.groupby(["station", "hour"]).agg(occupied_share=("occupied", "mean"),
@@ -336,130 +551,152 @@ def stations_tab(f, day):
 
     left, right = st.columns([3, 2])
     with left:
-        st.markdown("**How often someone was at each station** · all frames picked")
-        st.image(station_map(per_station.set_index("station")["occupied_share"], layout), width="stretch")
+        with panel("Workstation map", "How often someone was at each workstation. Darker green = more often.",
+                   "map"):
+            st.image(station_map(per_station.set_index("station")["occupied_share"], layout), width="stretch")
     with right:
-        st.markdown("**By hour**")
-        st.altair_chart(heatmap(heat), use_container_width=True)
+        with panel("Workstations hour by hour", "Each square = one workstation in one hour. Darker green = in "
+                   "use more often. Point at a square for the numbers.", "grid_on"):
+            show(heatmap(heat))
 
     states = load_station_states(day)
     bars = state_bars(states[states["frame"].isin(f["frame"])])
-    st.markdown("**Station timeline** · empty, someone seated or someone standing, frame by frame")
-    st.altair_chart(timeline(bars), use_container_width=True)
-    st.caption("Standing = at least one person standing at the station in that frame; seated = people there, all "
-               "seated. Nobody is followed from frame to frame: the frames are about 20 s apart and the system "
-               "keeps no person IDs, so a bar says that someone was there, never who. Scroll to zoom in on the "
-               "time, drag to move, double-click to reset; gaps mean no video.")
-    with st.expander("Table"):
+    with panel("Workstation timeline", "Each row is one workstation through the day: empty, someone sitting or "
+               "someone standing. Scroll on the chart to zoom into the time, drag to move, double-click to reset.",
+               "timeline"):
+        show(timeline(bars))
+        st.caption("Standing = at least one person standing at the workstation in that snapshot. Nobody is "
+                   "followed from one snapshot to the next (they are about 20 s apart and no IDs are kept), so a "
+                   "bar shows that someone was there, never who. Gaps = no video.")
+    with st.expander("Table: every workstation"):
         st.dataframe(per_station, hide_index=True, column_config={
-            "occupied_share": st.column_config.NumberColumn("Occupied", format="percent"),
-            "people_mean": st.column_config.NumberColumn("Mean people", format="%.2f"),
-            "frames": st.column_config.NumberColumn("Frames")})
+            "station": st.column_config.TextColumn("Workstation"),
+            "occupied_share": st.column_config.NumberColumn("In use", format="percent"),
+            "people_mean": st.column_config.NumberColumn("Average people", format="%.2f"),
+            "frames": st.column_config.NumberColumn("Snapshots")})
 
 
-def frames_tab(f, day, checkable):
+def camera_tab(f):
     times = dict(zip(f["frame"], f["ts"].dt.strftime("%H:%M:%S")))
     options = list(times)
-    frame = st.select_slider("Time of the frame", options, value=options[len(options) // 2], format_func=times.get)
-    with_labels = checkable and st.checkbox(HAND_LABELS, key="labels_frames")
+    with st.container(border=True, key="panel_camera_time"):
+        frame = st.select_slider(":material/schedule: Time of the snapshot", options,
+                                 value=options[len(options) // 2], format_func=times.get)
     row = f[f["frame"] == frame].iloc[0]
 
     left, right = st.columns([4, 1])
     with left:
-        st.image(frame_image(frame, row["file"], row["period"], with_labels), width="stretch")
+        with st.container(border=True, key="panel_camera_image"):
+            st.image(frame_image(frame, row["file"], row["period"]), width="stretch")
     with right:
-        st.markdown(f"**Frame {frame}**  \n{row['ts']:%d %b %H:%M:%S}  \n{PERIODS[row['period']]}")
-        st.metric("People found", int(row["headcount"]))
-        st.markdown(f":blue[■] seated **{row['seated']}**  \n:orange[■] standing **{row['standing']}**")
-        st.metric("Stations occupied", "–" if pd.isna(row["stations"])
-                  else f"{int(row['occupied'])} of {int(row['stations'])}")
-        if with_labels:
-            labelled = load_frames(day, "labels").set_index("frame")["headcount"].get(frame)
-            if labelled is not None:
-                st.metric("Hand-labelled people", int(labelled), delta=int(row["headcount"] - labelled),
-                          delta_color="off", help="Delta = pipeline minus hand labels.")
-    st.caption("The frame is blurred so nobody can be recognised. Dot = foot point, which decides the station. "
-               "Lighter stations have someone at them."
-               + (" White boxes = hand labels." if with_labels else ""))
+        card("Snapshot", f"{row['ts']:%H:%M:%S}", f"{row['ts']:%d %b} · {PERIODS[row['period']]}", "photo_camera")
+        card("People seen", int(row["headcount"]), f"{row['seated']} sitting · {row['standing']} standing", "groups")
+        card("Workstations in use", "–" if pd.isna(row["stations"])
+             else f"{int(row['occupied'])} of {int(row['stations'])}", "in this snapshot", "chair")
+        html('<div class="sf-key">'
+             '<span class="sf-swatch" style="border-color:#2fbf71"></span>sitting<br>'
+             '<span class="sf-swatch" style="border-color:#f59f00"></span>standing<br>'
+             '● foot point (decides the workstation)<br>lighter area = workstation in use</div>')
+        st.caption("The video is blurred so nobody can be recognised. Sitting or standing is the model's guess: on "
+               "hand-checked test photos about 1 in 5 standing people were shown as sitting, and about 1 in 30 "
+               "sitting people as standing. The count in one snapshot can be off by 1-2 people.")
 
 
-def all_days(days):
+def compare_tab(days, picked_day):
     rows, hourly = [], []
     for d in days.itertuples():
         f = load_frames(d.day)
         f = f[f["period"] != "pre_shift"]
         label = f"{pd.Timestamp(d.day):%a %d %b}"
         rows.append({"Day": label, "Used as": SPLITS[d.split],
-                     "Layout": ", ".join(PERIODS[p] for p in f["period"].unique()),
+                     "Layout": ", ".join(PERIODS[p] for p in PERIODS if p in set(f["period"])),
                      "Time": f"{f['ts'].min():%H:%M}–{f['ts'].max():%H:%M}", **summarise(f)})
         h = f.groupby("hour").agg(headcount=("headcount", "mean"), frames=("frame", "size")).reset_index()
         hourly.append(h[h["frames"] >= 10].assign(day=label))     # skip an hour with only a frame or two
     table = pd.DataFrame(rows)
     hourly = pd.concat(hourly)
     hourly["session"] = np.where(hourly["hour"] < 12, "morning", "afternoon")
+    picked = f"{pd.Timestamp(picked_day):%a %d %b}"
 
-    st.markdown("**People on the floor** · mean per hour")
-    st.altair_chart(
-        alt.Chart(hourly)
-        .mark_line(strokeWidth=2, point=alt.OverlayMarkDef(filled=True, size=50))
-        .encode(x=alt.X("hour:Q", title="Hour", scale=alt.Scale(domain=[6, 17]), axis=alt.Axis(tickMinStep=1)),
-                y=alt.Y("headcount:Q", title="People"),
-                color=alt.Color("day:N", title=None, sort=list(table["Day"]),
-                                scale=alt.Scale(domain=list(table["Day"]), range=DAY_COLORS[:len(table)]),
-                                legend=alt.Legend(orient="top")),
-                detail="session:N",
-                tooltip=[alt.Tooltip("day:N", title="Day"), alt.Tooltip("hour:Q", title="Hour"),
-                         alt.Tooltip("headcount:Q", title="Mean people", format=".1f")])
-        .properties(height=280),
-        use_container_width=True)
-    st.markdown("**Whole days** · before-the-shift frames left out")
-    st.dataframe(table, hide_index=True, column_config={
-        "frames": st.column_config.NumberColumn("Frames"),
-        "headcount": st.column_config.NumberColumn("Mean people", format="%.1f"),
-        "headcount_max": st.column_config.NumberColumn("Most people"),
-        "occupancy": st.column_config.NumberColumn("Stations occupied", format="percent"),
-        "seated_share": st.column_config.NumberColumn("Seated", format="percent")})
+    with panel("Average people on the floor, day by day", f"Each hour. Green = {picked} (the day picked at the "
+               "top); grey = the other days. Point at a line to see its day.", "calendar_month"):
+        show(days_chart(hourly, picked))
+    with panel("Whole days", "All five days side by side.", "table_chart"):
+        st.dataframe(table, hide_index=True, column_config={
+            "frames": st.column_config.NumberColumn("Snapshots"),
+            "headcount": st.column_config.NumberColumn("Average people", format="%.1f"),
+            "headcount_max": st.column_config.NumberColumn("Most people"),
+            "occupancy": st.column_config.NumberColumn("Workstations in use", format="percent"),
+            "seated_share": st.column_config.NumberColumn("Sitting", format="percent")})
 
 
-def check_section(title, sentence, table=None, figure=None, figure_sentence=None):
-    """one part of the Model check tab: a heading, one plain sentence, a figure and the table behind it"""
-    st.markdown(f"#### {title}")
-    st.markdown(sentence)
-    if figure and (FIGURES / f"{figure}.png").exists():
-        st.image(str(FIGURES / f"{figure}.png"), width=760)
-        st.caption(figure_sentence)
-    if table is not None:
-        with st.expander("Table"):
-            st.dataframe(table, hide_index=True)
+def check_section(title, icon_name, sentence, table=None, figure=None, figure_sentence=None):
+    """one part of the Accuracy tab: a heading, one plain sentence, a figure and the table behind it"""
+    with panel(title, icon_name=icon_name):
+        st.markdown(sentence)
+        if figure and (FIGURES / f"{figure}.png").exists():
+            st.image(str(FIGURES / f"{figure}.png"), width=760)
+            st.caption(figure_sentence)
+        if table is not None:
+            with st.expander("Table"):
+                st.dataframe(table, hide_index=True)
 
 
 def missing(name):
     st.caption(f"docs/results/{name}.csv not found: run src/validate.py (and src/train_posture.py) first.")
 
 
-def model_check_tab():
-    st.info("**How the numbers were checked.** The dataset comes with hand-drawn boxes around the people in "
-            "the frames: the answer key. The models learned only from 17-19 Feb (training days). The hand "
-            "labels of **20 Feb (test day)** and **21 Feb (validation day)** were **never used for training**: "
-            "21 Feb only helped choose settings (when to stop training, 640 vs 960 pixels) and 20 Feb was kept "
-            "aside for this final check. The numbers below are for the test day unless the table says otherwise.")
+def accuracy_tab():
+    html('<div class="sf-note"><b>How the numbers were checked.</b> In the snapshots, people were also boxed by '
+         'hand: the answer key. The system learned only from 17–19 Feb. The hand-made boxes of <b>20 Feb (test '
+         'day)</b> and <b>21 Feb (validation day)</b> were <b>never used for learning</b>: 21 Feb only helped '
+         'choose settings and 20 Feb was kept aside for this final check. The numbers here are for 20 Feb.</div>')
+    h, o = load_result("validation_headcount"), load_result("validation_occupancy")
+    b, c = load_result("validation_by_station"), load_result("validation_coverage")
+    p, s = load_result("posture_results"), load_result("validation_seated")
 
-    h = load_result("validation_headcount")
+    cols = st.columns(4)                                       # the four headline numbers first
+    if h is not None:
+        t = h.set_index("split").loc["test"]
+        with cols[0]:
+            card("Counting people", f"±{t['MAE per frame']:.1f} people",
+                 f"off per snapshot, on average · a simple guess: ±{t['baseline MAE (training-day mean)']:.1f}",
+                 "groups")
+    if o is not None:
+        t = o[o["split"] == "test"]
+        pipe = t[t["method"].str.startswith("pipeline")].iloc[0]
+        base = t[t["method"].str.startswith("baseline")].iloc[0]
+        with cols[1]:
+            card("Is a workstation in use?", f"{pipe['accuracy']:.0%} right",
+                 f"a simple guess: {base['accuracy']:.0%} right", "chair")
+    if p is not None:
+        final = p[p["method"].str.startswith("final")].iloc[0]
+        rule = p[p["method"] == "box rule"].iloc[0]
+        with cols[2]:
+            card("Sitting or standing?", f"{final['test accuracy']:.0%} right",
+                 f"a simple box-shape rule: {rule['test accuracy']:.0%} right", "accessibility_new")
+    if s is not None:
+        hand = s[s["source"].str.startswith("hand")].iloc[0]
+        allp = s[s["source"].str.contains("all detected")].iloc[0]
+        lo, hi = (float(x) for x in str(hand["95% CI"]).split("-"))
+        with cols[3]:
+            card("Share of people sitting", f"{allp['seated share']:.0%}",
+                 f"checked by hand: {hand['seated share']:.0%} (likely {lo:.0%}–{hi:.0%})", "event_seat")
+
     if h is None:
         missing("validation_headcount")
     else:
         t = h.set_index("split").loc["test"]
         check_section(
-            "1. How many people are on the floor",
-            f"On the test day the count is off by **{t['MAE per frame']:.2f} people per frame** on average "
-            f"({t['within 2 people']:.0%} of frames within 2 people) and by **{t['MAE per 10 min']:.2f} people per "
-            f"10 minutes**; guessing the training-day average would be off by "
-            f"{t['baseline MAE (training-day mean)']:.2f}.",
+            "Counting people", "groups",
+            f"On 20 Feb the count is off by **{t['MAE per frame']:.1f} people per snapshot** on average, and "
+            f"{t['within 2 people']:.0%} of the snapshots are within 2 people of the hand count. Averaged over 10 "
+            f"minutes it is off by only **{t['MAE per 10 min']:.1f}**. Guessing the usual number from the "
+            f"training days would be off by {t['baseline MAE (training-day mean)']:.1f}.",
             h, "validation_headcount",
-            f"The pipeline (blue) follows the hand labels (orange) all day, slightly above them: it counts "
-            f"{t['bias (model - labels)']:+.2f} people per frame on average.")
+            f"Blue = the system, orange = counted by hand: the system follows the hand count all day, slightly "
+            f"above it ({t['bias (model - labels)']:+.1f} people per snapshot on average).")
 
-    o = load_result("validation_occupancy")
     if o is None:
         missing("validation_occupancy")
     else:
@@ -467,29 +704,27 @@ def model_check_tab():
         pipe = t[t["method"].str.startswith("pipeline")].iloc[0]
         base = t[t["method"].str.startswith("baseline")].iloc[0]
         check_section(
-            "2. Is a station occupied",
-            f"For each station in each frame, the pipeline is right **{pipe['accuracy']:.0%}** of the time "
-            f"(F1 **{pipe['F1']:.2f}**), against F1 {base['F1']:.2f} for always guessing each station's usual "
-            f"state; the hourly share of time a station is occupied is off by "
-            f"{100 * pipe['hourly occupancy MAE']:.0f} percentage points on average.", o)
+            "Is a workstation in use?", "chair",
+            f"For every workstation in every snapshot, the system is right **{pipe['accuracy']:.0%}** of the time "
+            f"(F1 score {pipe['F1']:.2f}); always guessing each workstation's usual state is right "
+            f"{base['accuracy']:.0%} of the time (F1 {base['F1']:.2f}). Over an hour, the share of time a "
+            f"workstation is in use is off by about {100 * pipe['hourly occupancy MAE']:.0f} percentage points.", o)
 
-    b = load_result("validation_by_station")
     if b is None:
         missing("validation_by_station")
     else:
         weak = b.nsmallest(3, "F1")
         far = weak[weak["person height (px)"] < 96]["station"].tolist()
         check_section(
-            "3. Station by station",
-            f"{(b['F1'] >= 0.9).sum()} of {len(b)} stations reach F1 0.9 or more; the weakest are "
+            "Workstation by workstation", "grid_on",
+            f"{(b['F1'] >= 0.9).sum()} of {len(b)} workstations reach an F1 score of 0.9 or more. The weakest are "
             + ", ".join(f"{r.station} ({r.F1:.2f})" for r in weak.itertuples())
-            + f", all occupied in under {weak['occupied (labels)'].max():.0%} of the frames"
-            + (f", and {' and '.join(far)} are far from the camera (people under 96 px tall)." if far else "."),
+            + f", all in use in under {weak['occupied (labels)'].max():.0%} of the snapshots"
+            + (f"; {' and '.join(far)} are also far from the camera." if far else "."),
             b, "validation_stations",
-            "Each dot is one station: rarely used stations (left) and far ones (open circles) are hard, "
-            "busy stations near the camera are almost always right.")
+            "Each dot is one workstation: rarely used ones (left) and far ones (open circles) are hard, busy "
+            "workstations near the camera are almost always right.")
 
-    c = load_result("validation_coverage")
     if c is None:
         missing("validation_coverage")
     else:
@@ -498,28 +733,26 @@ def model_check_tab():
         def at_station(rows):
             return (rows["people"] * rows["at_a_station"]).sum() / rows["people"].sum()
         check_section(
-            "4. Which people the stations cover",
-            f"In the new layout, **{at_station(c[low >= 450]):.0%}** of the hand-labelled people in the front "
-            f"of the image (feet below 450 px) are inside a drawn station, but only "
-            f"**{at_station(c[(low >= 250) & (low < 450)]):.0%}** between 250 and 450 px, so station numbers "
-            f"describe the drawn stations, not every worker (the headcount still counts everyone).", c)
+            "Which people the workstations cover", "visibility",
+            f"In the front of the image, **{at_station(c[low >= 450]):.0%}** of the people boxed by hand stand or "
+            f"sit inside a drawn workstation, but only **{at_station(c[(low >= 250) & (low < 450)]):.0%}** in the "
+            f"middle rows, where no workstations were drawn. So the workstation numbers describe the drawn "
+            f"workstations, not every worker; the headcount still counts everyone.", c)
 
-    p = load_result("posture_results")
     if p is None:
         missing("posture_results")
     else:
         final = p[p["method"].str.startswith("final")].iloc[0]
         rule = p[p["method"] == "box rule"].iloc[0]
         check_section(
-            "5. Seated or standing",
-            f"On the hand-labelled test-day crops the posture model is right **{final['test accuracy']:.0%}** of "
-            f"the time (macro-F1 **{final['test macro-F1']:.2f}**, 95% CI {final['macro-F1 95% CI']}), against "
-            f"macro-F1 {rule['test macro-F1']:.2f} for a simple rule on the shape of the box.",
+            "Sitting or standing?", "accessibility_new",
+            f"On people from 20 Feb checked by hand, the system is right **{final['test accuracy']:.0%}** of the "
+            f"time (macro-F1 {final['test macro-F1']:.2f}, likely range {final['macro-F1 95% CI']}); a simple rule "
+            f"on the shape of the box is right {rule['test accuracy']:.0%} (macro-F1 {rule['test macro-F1']:.2f}).",
             p, "posture_confusion",
-            "Rows are the hand labels and columns what the model said: the diagonal holds the right answers, "
-            "the other two boxes the mistakes.")
+            "Rows = the hand check, columns = what the system said: the diagonal holds the right answers, the "
+            "other two boxes the mistakes.")
 
-    s = load_result("validation_seated")
     if s is None:
         missing("validation_seated")
     else:
@@ -529,91 +762,105 @@ def model_check_tab():
         lo, hi = (float(x) for x in str(hand["95% CI"]).split("-"))
         inside = lo <= allp["seated share"] <= hi and lo <= tall["seated share"] <= hi
         check_section(
-            "6. Share of people seated",
-            f"The pipeline says **{allp['seated share']:.0%}** of people sit on the test day "
-            f"({tall['seated share']:.0%} for people 96 px or taller); the hand-labelled test crops say "
-            f"**{hand['seated share']:.0%}** (95% CI {lo:.0%}-{hi:.0%}), so the pipeline is "
-            f"{'inside' if inside else 'outside'} that range.", s)
+            "Share of people sitting", "event_seat",
+            f"The system says **{allp['seated share']:.0%}** of people sit on 20 Feb ({tall['seated share']:.0%} "
+            f"for people near the camera); people checked by hand say **{hand['seated share']:.0%}** (likely "
+            f"between {lo:.0%} and {hi:.0%}), so the system is {'inside' if inside else 'outside'} that range.", s)
 
 
-def assistant_tab():
+# ---------- the assistant (opened by the round button, bottom right) ----------
+
+def how_answered(method, seconds):
+    """a plain line under each answer (the technical reason shows when pointing at the (?) icon)"""
+    if method.startswith("agent"):
+        return f"Answered by the assistant from the database · {seconds:.0f} s"
+    if method.startswith("scope rule"):
+        return "Outside what this data can answer"
+    return f"Answered by the fixed question rules (the assistant was too slow or unsure) · {seconds:.0f} s"
+
+
+def show_message(msg):
+    avatar = ":material/person:" if msg["role"] == "user" else ":material/smart_toy:"
+    with st.chat_message(msg["role"], avatar=avatar):
+        st.markdown(msg["text"])
+        if msg.get("method"):
+            st.caption(how_answered(msg["method"], msg["seconds"]), help=msg["method"])
+
+
+def ask_later(question):
+    st.session_state["asked"] = question
+
+
+@st.dialog(ASSISTANT, width="large")
+def chat_window():
     try:
-        from assistant.agent import ask      # added in the assistant step
+        from assistant.agent import ask      # the assistant in src/assistant
     except ImportError as err:
-        st.info(f"The assistant is not added yet ({err}).")
+        st.caption(f"The assistant is not available ({err}).")
         return
-    st.caption("Answers come from fixed database queries; a small local model picks the query and words the "
-               "answer. It cannot see the camera frames.")
     history = st.session_state.setdefault("chat", [])     # kept while the browser tab stays open
-    box = st.container()                                    # messages above the input box
-    question = st.chat_input("e.g. What was the mean headcount on 20 Feb at 8:00?")
+    top = st.container()
+    box = st.container(height=420, border=True)
+    question = st.chat_input("Ask about people, workstations or sitting on 17–21 Feb 2025")
+    question = question or st.session_state.pop("asked", None)
     with box:
+        show_message({"role": "assistant", "text": f"Hi, I am the {ASSISTANT}. Ask me how many people were on "
+                      "the floor, how the workstations were used or how many people sat, on any day from 17 to 21 "
+                      "Feb 2025. I answer from the database only: I cannot see the video or tell who anyone is."})
         for msg in history:
             show_message(msg)
         if question:
             asked = {"role": "user", "text": question}
             show_message(asked)
-            with st.spinner("Answering (a local model on the CPU can take up to a minute)..."):
+            with st.spinner("Thinking (on this computer, an answer can take up to a minute)..."):
                 reply = ask(question)
             answer = {"role": "assistant", "text": reply["answer"], "method": reply["method"],
-                      "seconds": reply["seconds"], "tools": reply["tools"]}
+                      "seconds": reply["seconds"]}
             show_message(answer)
             history += [asked, answer]
-
-
-def show_message(msg):
-    with st.chat_message(msg["role"]):
-        st.markdown(msg["text"])
-        if msg["role"] == "assistant":
-            st.caption(f"{msg['method']} · {msg['seconds']:.1f} s")
-            if msg["tools"]:
-                with st.expander("Database queries used"):
-                    st.json(msg["tools"], expanded=False)
+    with top:
+        if history:
+            st.button("Clear the chat", icon=":material/delete:", type="tertiary", on_click=history.clear)
+        else:
+            st.caption("Try one of these:")
+            cols = st.columns(len(SUGGESTIONS))
+            for col, q in zip(cols, SUGGESTIONS):
+                col.button(q, key=f"suggest_{q}", on_click=ask_later, args=(q,), width="stretch")
 
 
 # ---------- the page ----------
 
-if not DB.exists():
-    st.error(f"No database at {DB}. Run the pipeline first: .venv/Scripts/python src/run_pipeline.py")
-    st.stop()
+def page():
+    header()
+    if not DB.exists():
+        st.error(f"No database at {DB}. Run the pipeline first: .venv/Scripts/python src/run_pipeline.py")
+        return
+    days = load_days()
+    day, day_name, f = filters(days)
+    if f.empty:
+        st.warning("No snapshots for these filters.")
+        return
+    chips(day_name, days.set_index("day").loc[day, "split"], f)
+    kpi_cards(f)
 
-days = load_days()
-names = {d.day: f"{pd.Timestamp(d.day):%a %d %b} · {SPLITS[d.split]}" for d in days.itertuples()}
-with st.sidebar:
-    st.header("Filters")
-    test_day = list(days["split"]).index("test") if "test" in set(days["split"]) else 0
-    day = st.selectbox("Day", list(days["day"]), index=test_day, format_func=names.get)
-    frames = load_frames(day)
-    here = [p for p in PERIODS if p in set(frames["period"])]
-    periods = st.multiselect("Layout periods", here, default=[p for p in here if p != "pre_shift"] or here,
-                             format_func=PERIODS.get)
-    first, last = int(frames["hour"].min()), int(frames["hour"].max()) + 1
-    hours = st.slider("Hours", first, last, (first, last), format="%d:00") if last - first > 1 else (first, last)
-    st.divider()
-    st.caption("Camera frames are blurred. The system counts people and their posture only: it does not "
-               "identify anyone or measure how much anyone produces.")
+    tabs = st.tabs([":material/dashboard: Overview", ":material/chair: Workstations", ":material/videocam: Camera",
+                    ":material/calendar_month: Compare days", ":material/verified: Accuracy"])
+    with tabs[0]:
+        overview_tab(f)
+    with tabs[1]:
+        stations_tab(f, day)
+    with tabs[2]:
+        camera_tab(f)
+    with tabs[3]:
+        compare_tab(days, day)
+    with tabs[4]:
+        accuracy_tab()
+    html('<div class="sf-footer">Counts people and whether they sit or stand only: it does not identify anyone '
+         'or measure how much anyone produces. The video is blurred.</div>')
 
-# hand labels are shown only on days that were never used for training (test 20 Feb, validation 21 Feb)
-checkable = days.set_index("day").loc[day, "split"] in ("val", "test")
-f = frames[frames["period"].isin(periods) & frames["hour"].between(hours[0], hours[1] - 1)]
-st.title("Sewing floor: presence and station use")
-if f.empty:
-    st.warning("No frames for these filters.")
-    st.stop()
-st.caption(f"{names[day]} · {f['ts'].min():%H:%M}–{f['ts'].max():%H:%M} · {len(f)} frames (one every ~20 s) "
-           "· numbers from the detector and posture model")
-kpi_tiles(f)
 
-tabs = st.tabs(["Over the day", "Stations", "Frames", "All days", "Model check", "Ask the data"])
-with tabs[0]:
-    over_the_day(f, day, checkable)
-with tabs[1]:
-    stations_tab(f, day)
-with tabs[2]:
-    frames_tab(f, day, checkable)
-with tabs[3]:
-    all_days(days)
-with tabs[4]:
-    model_check_tab()
-with tabs[5]:
-    assistant_tab()
+html(CSS)
+warm_up_assistant()
+page()
+if st.button("Ask the assistant", key="chat_open", icon=":material/smart_toy:"):
+    chat_window()

@@ -1,16 +1,6 @@
-"""The SQLite database that holds the pipeline results (data/processed/floor.db).
+"""SQLite database for the pipeline results (data/processed/floor.db).
 
-Tables written by src/run_pipeline.py, one row per ...
-  stations            station: its part, the layouts it exists in and its polygon
-  frames              frame and source: time, layout period, split, headcount, seated, standing
-  detections          person in a frame: box, confidence, foot point, posture, station
-  station_occupancy   station in a frame (only stations that exist in that frame's layout): people there
-Tables written by src/metrics.py:
-  metrics_10min       10 minutes: frames, mean and max headcount, seated share, station occupancy
-  metrics_hourly      the same per hour
-  station_hourly      station and hour: share of frames occupied, mean people
-source = 'model' (detector + posture model) or 'labels' (hand-labelled boxes, no posture),
-so the model can be checked against the labels with one query.
+source = 'model' (detector + posture) or 'labels' (hand-labelled boxes), so the two can be compared with one query.
 """
 import sqlite3
 from contextlib import closing

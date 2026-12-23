@@ -1,3 +1,7 @@
+"""Group the timestamp digit cells into 24 clusters (KMeans) to use as digit templates.
+
+Each cluster is named by hand in configs/digit_labels.json.
+"""
 from pathlib import Path
 import json
 import cv2
@@ -23,7 +27,7 @@ counts = np.bincount(km.labels_, minlength=K)
 centres = km.cluster_centers_.reshape(K, h, W)
 np.save(OUT / "centres.npy", centres)
 
-# montage so you can see every cluster
+# montage to inspect every cluster
 tile_h, tile_w, cols = h * 2 + 30, 100, 6
 rows = (K + cols - 1) // cols
 canvas = np.zeros((rows * tile_h, cols * tile_w), np.uint8)

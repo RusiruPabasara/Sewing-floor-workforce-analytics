@@ -1,8 +1,28 @@
-ultralytics
-easyocr
-opencv-python
-pandas
-imagehash
-streamlit
-matplotlib
-ipykernel
+# Python 3.9.13. Versions used for the final results.
+# torch 2.8.0 (CPU) is installed with ultralytics. Detector training ran on Colab with ultralytics 8.4.223.
+
+# detection and pose
+ultralytics==8.4.240
+
+# data, timestamp OCR and figures
+numpy==2.0.2
+pandas==2.3.3
+opencv-python==5.0.0.93
+easyocr==1.7.2
+ImageHash==4.3.2
+matplotlib==3.9.4
+PyYAML==6.0.3
+
+# posture classifier
+scikit-learn==1.6.1
+joblib==1.5.3
+
+# dashboard
+streamlit==1.50.0
+altair==5.5.0
+
+# assistant (also needs the Ollama app with the qwen2.5:3b model)
+ollama==0.6.3
+
+# notebooks
+ipykernel==6.31.0

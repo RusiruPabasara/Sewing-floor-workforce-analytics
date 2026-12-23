@@ -1,15 +1,6 @@
-"""Check the pipeline's numbers against the hand-labelled people (source 'labels' in floor.db).
+"""Compare the pipeline with the hand-labelled people on the validation and test days.
 
-The validation day (21 Feb) and the test day (20 Feb) count; the training days are shown for comparison only.
-  1. headcount: error per frame (MAE, bias, frames within 1 and 2 people) and per 10 minutes
-  2. station occupancy: is each station occupied in each frame (accuracy, precision, recall, F1),
-     and the hourly share of time each station was occupied (MAE).
-     Baseline without any model: each station's usual state on the training days (from the labels).
-  3. every station on the test day, to see which stations are hard and why
-  4. seated share on the test day: pipeline vs the hand-labelled test crops (unclear left out)
-
-Run after src/run_pipeline.py:
-    .venv/Scripts/python src/validate.py
+Checks headcount, station occupancy, seated share and coverage, and saves the tables and figures to docs/.
 """
 from pathlib import Path
 

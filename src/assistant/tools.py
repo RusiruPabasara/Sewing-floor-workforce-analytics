@@ -1,19 +1,7 @@
-"""Fixed database queries ("tools") that the assistant may call.
+"""Fixed, read-only database queries ("tools") that the assistant can call.
 
-The language model never writes SQL and never sees a camera frame. It can only pick one of these
-functions and fill in its arguments (a day, an hour, a station, a measure). Each function checks its
-arguments, runs a read-only query on data/processed/floor.db and returns a small dict of numbers, or
-{"error": "..."} when the data cannot answer (a day, hour or station that was not recorded).
-
-Measures (same definitions as src/metrics.py and the dashboard; numbers from the detector + posture model):
-  mean_people        mean number of people found per frame
-  most_people        highest number of people in one frame
-  stations_occupied  % of the stations of that layout with at least one person, mean over the frames
-  seated             % of the people found who were seated
-Frames before the shift (18 Feb 06:00-07:17, empty floor) are left out, as in the dashboard.
-
-Try the tools without any language model, from the repo root:
-    .venv/Scripts/python src/assistant/tools.py
+The language model never writes SQL and never sees a camera frame; it only picks a tool and its arguments.
+Frames before the shift are left out, as in the dashboard.
 """
 import functools
 import json

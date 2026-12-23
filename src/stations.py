@@ -1,17 +1,6 @@
-"""Station polygons: which stations exist in each layout period, and which station a person is at.
+"""Station polygons: which stations exist in each layout period, and which station a foot point is in.
 
-configs/stations.json holds two parts:
-  shared    stations drawn on the new-layout frame (S01, S02, ...)
-  old_only  stations redrawn on the old-layout frame where tables were in another place (O01, ...)
-An old_only station replaces every shared station it overlaps, so:
-  new layout  = all shared stations
-  old layout  = old_only stations + the shared stations that were not replaced
-  changeover  = only the shared stations that were not replaced (the same in both layouts),
-                because the changed part of the floor was being rebuilt
-A person is at a station when their foot point (bottom-centre of the person box) is inside it.
-
-Run this file to check the drawn stations against the labelled people and save an overview figure:
-    .venv/Scripts/python src/stations.py
+Running this file checks the stations against the labelled people and saves an overview figure.
 """
 import json
 from pathlib import Path

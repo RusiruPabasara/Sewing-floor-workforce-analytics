@@ -1,24 +1,6 @@
-"""Draw station polygons by clicking on a reference frame. Saves to configs/stations.json.
+"""Click tool to draw station polygons on a reference frame (saved to configs/stations.json).
 
-Parts (see src/stations.py):
-  shared    drawn on the new-layout frame
-  old_only  drawn on the old-layout frame, only where the tables were in another place;
-            it replaces every shared station it overlaps (in the old layout only)
-Pink dots = foot points of labelled people on the training days. Draw each station around
-one cluster of dots (where one worker sits or stands), not around the table top.
-
-Colours: blue = same in both layouts, green = new layout only, orange = old layout only.
-
-Mouse and keys (click on the picture window first):
-  left click = add a corner     Enter or right click = finish the station (3+ corners)
-  z = undo (a corner, or else the last station of this part)
-  x = delete the station of this part under the mouse pointer
-  t = switch to the other layout's frame       d = show / hide the dots       q = save and quit
-Every change is saved straight away, so you can stop and carry on later.
-
-Run from the repo root:
-    .venv/Scripts/python src/draw_stations.py --part shared
-    .venv/Scripts/python src/draw_stations.py --part old_only
+Keys: left click = add corner, Enter = finish, z = undo, x = delete, t = other layout, d = dots, q = save and quit.
 """
 import argparse
 import json

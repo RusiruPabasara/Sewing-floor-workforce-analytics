@@ -1,8 +1,4 @@
-"""Ths will help to fix the period boundaries in configs/periods.json.
-
-First of all, prints how many 'person' boxes each frame has around the shift start
-Next, saves crops of the front-centre line around the end of the changeover
-"""
+"""Print person counts and save crops around the shift start and the changeover, to set configs/periods.json."""
 from pathlib import Path
 import cv2
 

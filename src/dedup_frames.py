@@ -1,10 +1,7 @@
-"""Step B: find near-duplicate frames.
+"""Find near-duplicate frames by pixel change.
 
-Two measures are computed for every frame (the clock is covered first):
-  1) phash: a 64-bit fingerprint of the whole picture. Kept for comparison only:
-     the visual check showed it is too coarse for this wide view (it misses workers moving).
-  2) pixel change: % of pixels that changed (small grey picture, slightly blurred).
-     This one sees a single worker moving, so it is used to decide.
+phash was tried too, but it is too coarse for this wide view (it misses workers moving), so it is kept only
+for comparison.
 """
 from pathlib import Path
 import json

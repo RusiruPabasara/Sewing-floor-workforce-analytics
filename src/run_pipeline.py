@@ -1,18 +1,7 @@
-"""One command that turns the CCTV frames into the SQLite database used by the dashboard and the assistant.
+"""Run the full pipeline on every kept frame and save the results in SQLite.
 
-For every kept frame (repeats removed) it:
-  1. finds the people with the fine-tuned detector
-  2. decides seated or standing for each person (pose + random forest; box rule when the pose fails)
-  3. puts each person at a station when their foot point is inside a station of that layout period
-  4. saves the frame, its people and its station occupancy to SQLite (src/db.py)
-The hand-labelled boxes go through step 3 and 4 too, as source 'labels', so the model can later be
-checked against the labels with one query. At the end the 10-minute and hourly tables are built.
-
-Run from the repo root:
-    .venv/Scripts/python src/run_pipeline.py --config configs/pipeline.yaml --limit 50   (quick test)
-    .venv/Scripts/python src/run_pipeline.py --config configs/pipeline.yaml              (all frames)
-It can be stopped with Ctrl+C and started again: frames already in the database are skipped.
-To start again from nothing, delete data/processed/floor.db.
+Steps: detect people, drop double boxes, decide seated or standing, assign stations, save.
+Frames already in the database are skipped, so a stopped run can carry on.
 """
 import argparse
 import json
@@ -28,7 +17,8 @@ from ultralytics import YOLO
 
 from db import connect
 from metrics import build_metrics
-from posture import crop_person, find_pose, pose_features, predict_posture
+from nested_boxes import keep_not_nested
+from posture import crop_person, find_pose, pose_features, position_features, predict_posture
 from stations import KIND_NAMES, assign, kind_of, load_stations, replaced_in_old, stations_by_period
 
 PEOPLE_COLS = ["x1", "y1", "x2", "y2", "conf", "foot_x", "foot_y", "height", "posture", "posture_source"]
@@ -83,6 +73,8 @@ def model_people(img, detector, pose, clf, cfg):
     """people of one frame found by the detector, with their posture"""
     r = detector.predict(img, imgsz=cfg["detector"]["imgsz"], conf=cfg["detector"]["conf"], verbose=False)[0]
     boxes, conf = r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy()
+    keep = keep_not_nested(boxes, conf)      # drop double boxes on the same person (src/nested_boxes.py)
+    boxes, conf = boxes[keep], conf[keep]
     people = pd.DataFrame(boxes, columns=["x1", "y1", "x2", "y2"])
     people["conf"] = conf
     people["foot_x"], people["foot_y"] = (people["x1"] + people["x2"]) / 2, people["y2"]
@@ -94,7 +86,7 @@ def model_people(img, detector, pose, clf, cfg):
     for box in boxes:
         crop, cbox = crop_person(img, box)
         kxy, kconf = find_pose(pose, crop, cbox)
-        feats.append(pose_features(cbox, kxy, kconf))
+        feats.append({**pose_features(cbox, kxy, kconf), **position_features(box)})
     people["posture"], people["posture_source"] = predict_posture(clf["model"], clf["threshold"], feats)
     return people
 

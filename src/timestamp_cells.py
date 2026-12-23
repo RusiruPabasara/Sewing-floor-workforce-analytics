@@ -1,3 +1,4 @@
+"""Fixed positions of the timestamp characters on the frame, and the binary crop of each digit."""
 import cv2
 
 Y1, Y2 = 50, 112            # timestamp rows

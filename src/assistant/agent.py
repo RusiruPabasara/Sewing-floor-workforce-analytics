@@ -1,24 +1,8 @@
-"""The assistant: a small local language model (Ollama) that answers by calling the fixed database tools.
+"""The assistant: a local language model (Ollama, qwen2.5:3b) that answers by calling the fixed database tools.
 
-Questions about who someone is, output or productivity, or forecasts are refused by a fixed rule before the
-model sees them (the same rule as the template): the privacy limits do not depend on the model.
-Any other question:
-  1. the model gets a short system prompt, the tool list and the question, and asks for tool calls
-  2. the tools run (read-only queries in src/assistant/tools.py) and their results go back to the model
-  3. the model writes a short answer from those results
-Fallback to the template baseline (no language model) when
-  - Ollama is not running, or one model call takes longer than TIMEOUT seconds
-  - the model asks for a tool that does not exist, or gives arguments the tool cannot use
-  - the model answers without using any tool and without saying that the data cannot answer
-  - the answer holds a number that is not in the question or the tool results (a made-up number)
-  - the question names a day or an hour and the model looked up a different one (or the whole day)
-Small models misread dates and times (in a first test '20 Feb at 8:00' became 8 Feb, then the whole day), so
-the rule-based reader of the template writes the day (YYYY-MM-DD) and the hour under the question first.
-ask_naive() is baseline 2: the data tables pasted into the prompt, no tools, no checks, no fallback.
-
-The model runs on this computer: no data leaves it and nothing is paid per question.
-Try one question from the repo root (the Ollama app must be running):
-    .venv/Scripts/python src/assistant/agent.py "What was the mean headcount on 20 Feb at 8:00?"
+Questions about identity, productivity or forecasts are refused before the model sees them.
+If the model fails, times out or gives a number that is not in the tool results, the template answers instead.
+ask_naive() is the naive baseline: the data tables in the prompt, no tools.
 """
 import functools
 import json

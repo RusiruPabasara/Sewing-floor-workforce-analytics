@@ -1,11 +1,6 @@
-"""Pick random labelled person boxes for posture labelling and save a padded crop of each.
+"""Pick random labelled person boxes and save a padded crop of each for posture labelling.
 
-Train crops come from the training days (17-19 Feb) and test crops from the test day (20 Feb),
-so the posture classifier is tested on a day it never saw. Crops are cut from the labelled
-boxes, not from detections, so posture is judged separately from the detector.
-
-Run from the repo root:
-    .venv/Scripts/python src/sample_posture_crops.py
+Train crops come from 17-19 Feb and test crops from 20 Feb.
 """
 import argparse
 from pathlib import Path

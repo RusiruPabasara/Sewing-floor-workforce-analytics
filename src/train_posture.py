@@ -1,13 +1,6 @@
-"""Train and test the posture step on the labelled crops: box-ratio rule vs pose keypoints + classifier.
+"""Train and test the posture step: box-ratio rule vs pose features with logistic regression or random forest.
 
-Train crops come from 17-19 Feb and test crops from 20 Feb. Crops labelled 'unclear' are left out
-of training and testing, but they still count in the pose-failure table.
-The choice between logistic regression and random forest is made by 5-fold cross-validation on
-the training crops only; the test day is used once, at the end.
-If annotations/posture_relabels.csv exists, it also measures how well the two labelling passes agree.
-
-Run from the repo root:
-    .venv/Scripts/python src/train_posture.py
+The model is chosen by 5-fold cross-validation on the training crops; the test crops (20 Feb) are used once.
 """
 from pathlib import Path
 
@@ -25,7 +18,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from ultralytics import YOLO
 
-from posture import FEATURES, MIN_VISIBLE, box_rule, find_pose, pose_features, predict_posture
+from posture import FEATURES, MIN_VISIBLE, box_rule, find_pose, pose_features, position_features, predict_posture
 
 SEED = 42
 CROPS_CSV = Path("annotations/posture_crops.csv")
@@ -46,7 +39,8 @@ def extract_features(crops):
         img = cv2.imread(str(CROPS / f"{r.crop_id}.jpg"))
         box = (r.x1 - r.crop_x1, r.y1 - r.crop_y1, r.x2 - r.crop_x1, r.y2 - r.crop_y1)
         kxy, kconf = find_pose(pose, img, box)
-        rows.append({"crop_id": r.crop_id, **pose_features(box, kxy, kconf)})
+        rows.append({"crop_id": r.crop_id, **pose_features(box, kxy, kconf),
+             **position_features((r.x1, r.y1, r.x2, r.y2))})
     return pd.DataFrame(rows)
 
 
