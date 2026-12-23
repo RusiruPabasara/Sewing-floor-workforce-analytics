@@ -313,12 +313,12 @@ def heatmap(heat):
                 .encode(x=alt.X("hour:O", title=None, axis=alt.Axis(labelAngle=0, orient="top")),
                         y=alt.Y("station:N", title=None, sort=sorted(heat["station"].unique()),
                                 axis=alt.Axis(labelOverlap=False)),
-                        color=alt.Color("occupied_share:Q", title="In use",
+                        color=alt.Color("occupied_share:Q", title="Occupied",
                                         legend=alt.Legend(format="%", orient="bottom", gradientLength=180),
                                         scale=alt.Scale(domain=[0, 1], range=RAMP)),
                         tooltip=[alt.Tooltip("station:N", title="Workstation"),
                                  alt.Tooltip("hour:O", title="Hour"),
-                                 alt.Tooltip("occupied_share:Q", title="In use", format=".0%"),
+                                 alt.Tooltip("occupied_share:Q", title="Occupied", format=".0%"),
                                  alt.Tooltip("people_mean:Q", title="Average people", format=".2f"),
                                  alt.Tooltip("frames:Q", title="Snapshots")]),
                 22 * heat["station"].nunique())
@@ -407,7 +407,7 @@ def frame_image(frame, file, period):
     for s in stations_in(period):
         if s["id"] in occupied:
             cv2.fillPoly(shade, [np.array(s["polygon"], np.int32)], (255, 255, 255))
-    img = cv2.addWeighted(shade, 0.3, img, 0.7, 0)                 # workstations in use a bit lighter
+    img = cv2.addWeighted(shade, 0.3, img, 0.7, 0)                 # workstations occupied a bit lighter
     for s in stations_in(period):
         pts = np.array(s["polygon"], np.int32)
         cv2.polylines(img, [pts], True, (210, 210, 210), 1)
@@ -498,21 +498,17 @@ def chips(day_name, split, f):
 
 
 def kpi_cards(f):
-    k, slots, sitting = summarise(f), per_10min(f), per_hour_sitting(f)
+    k = summarise(f)
     cols = st.columns(4)
     cols[0].metric(":material/groups: Average people on the floor", f"{k['headcount']:.1f}", border=True,
-                   chart_data=slots["headcount"].round(1).tolist(), chart_type="area",
-                   help="Average number of people seen in one camera snapshot (one every ~20 s). "
-                        "The small chart shows it through the period, every 10 minutes.")
+                   help="Average number of people seen in one camera snapshot (one every ~20 s).")
     cols[1].metric(":material/trending_up: Busiest moment", f"{k['headcount_max']:.0f} people", border=True,
-                   chart_data=slots["headcount_max"].tolist(), chart_type="bar",
                    help="The most people seen in one snapshot.")
-    cols[2].metric(":material/chair: Workstations in use", pct(k["occupancy"]), border=True,
-                   chart_data=slots["occupancy"].dropna().round(3).tolist(), chart_type="area",
-                   help="Share of the workstations with someone at them, on average.")
+    cols[2].metric(":material/chair: Workstations occupied", pct(k["occupancy"]), border=True,
+                   help="On average, the share of the drawn workstations with at least one person at them "
+                        "(sitting or standing). It shows that someone is there, not whether they are working.")
     cols[3].metric(":material/event_seat: People sitting", pct(k["seated_share"]), border=True,
-                   chart_data=sitting["seated_share"].round(3).tolist(), chart_type="bar",
-                   help="Share of the people seen who were sitting (the rest were standing), each hour.")
+                   help="Share of the people seen who were sitting (the rest were standing).")
 
 
 def overview_tab(f):
@@ -526,12 +522,12 @@ def overview_tab(f):
 
     left, right = st.columns(2)
     with left:
-        with panel("Workstations in use", "Share of the workstations with someone at them, every 10 minutes.",
+        with panel("Workstations occupied", "Share of the workstations with someone at them, every 10 minutes.",
                    "chair"):
             occ = slots.dropna(subset=["occupancy"])
             tip = [alt.Tooltip("slot:T", title="From", format="%H:%M"),
-                   alt.Tooltip("occupancy:Q", title="Workstations in use", format=".0%")]
-            show(time_chart(occ, "occupancy", "Workstations in use", "%", tip, height=260))
+                   alt.Tooltip("occupancy:Q", title="Workstations occupied", format=".0%")]
+            show(time_chart(occ, "occupancy", "Workstations occupied", "%", tip, height=260))
     with right:
         with panel("People sitting", f"Share of the people seen who were sitting, each hour. Dashed line = the "
                    f"whole period ({pct(summarise(f)['seated_share'])}).", "event_seat"):
@@ -555,8 +551,8 @@ def stations_tab(f, day):
                    "map"):
             st.image(station_map(per_station.set_index("station")["occupied_share"], layout), width="stretch")
     with right:
-        with panel("Workstations hour by hour", "Each square = one workstation in one hour. Darker green = in "
-                   "use more often. Point at a square for the numbers.", "grid_on"):
+        with panel("Workstations hour by hour", "Each square = one workstation in one hour. Darker green = occupied "
+                   "more often. Point at a square for the numbers.", "grid_on"):
             show(heatmap(heat))
 
     states = load_station_states(day)
@@ -571,7 +567,7 @@ def stations_tab(f, day):
     with st.expander("Table: every workstation"):
         st.dataframe(per_station, hide_index=True, column_config={
             "station": st.column_config.TextColumn("Workstation"),
-            "occupied_share": st.column_config.NumberColumn("In use", format="percent"),
+            "occupied_share": st.column_config.NumberColumn("Occupied", format="percent"),
             "people_mean": st.column_config.NumberColumn("Average people", format="%.2f"),
             "frames": st.column_config.NumberColumn("Snapshots")})
 
@@ -591,15 +587,17 @@ def camera_tab(f):
     with right:
         card("Snapshot", f"{row['ts']:%H:%M:%S}", f"{row['ts']:%d %b} · {PERIODS[row['period']]}", "photo_camera")
         card("People seen", int(row["headcount"]), f"{row['seated']} sitting · {row['standing']} standing", "groups")
-        card("Workstations in use", "–" if pd.isna(row["stations"])
-             else f"{int(row['occupied'])} of {int(row['stations'])}", "in this snapshot", "chair")
+        card("Workstations occupied", "–" if pd.isna(row["stations"])
+             else f"{int(row['occupied'])} of {int(row['stations'])}", "someone at them in this snapshot", "chair")
         html('<div class="sf-key">'
-             '<span class="sf-swatch" style="border-color:#2fbf71"></span>sitting<br>'
-             '<span class="sf-swatch" style="border-color:#f59f00"></span>standing<br>'
-             '● foot point (decides the workstation)<br>lighter area = workstation in use</div>')
-        st.caption("The video is blurred so nobody can be recognised. Sitting or standing is the model's guess: on "
+             '<span class="sf-swatch" style="border-color:#2fbf71"></span>person sitting<br>'
+             '<span class="sf-swatch" style="border-color:#f59f00"></span>person standing<br>'
+             '● foot point: inside a workstation = that workstation is occupied<br>'
+             'lighter area = occupied workstation</div>')
+    st.caption("The video is blurred so nobody can be recognised. Sitting or standing is the model's guess: on "
                "hand-checked test photos about 1 in 5 standing people were shown as sitting, and about 1 in 30 "
-               "sitting people as standing. The count in one snapshot can be off by 1-2 people.")
+               "sitting people as standing. The count in one snapshot can be off by 1-2 people. Occupied means "
+               "someone is at the workstation; the system does not check whether they are working.")
 
 
 def compare_tab(days, picked_day):
@@ -626,7 +624,7 @@ def compare_tab(days, picked_day):
             "frames": st.column_config.NumberColumn("Snapshots"),
             "headcount": st.column_config.NumberColumn("Average people", format="%.1f"),
             "headcount_max": st.column_config.NumberColumn("Most people"),
-            "occupancy": st.column_config.NumberColumn("Workstations in use", format="percent"),
+            "occupancy": st.column_config.NumberColumn("Workstations occupied", format="percent"),
             "seated_share": st.column_config.NumberColumn("Sitting", format="percent")})
 
 
@@ -667,7 +665,7 @@ def accuracy_tab():
         pipe = t[t["method"].str.startswith("pipeline")].iloc[0]
         base = t[t["method"].str.startswith("baseline")].iloc[0]
         with cols[1]:
-            card("Is a workstation in use?", f"{pipe['accuracy']:.0%} right",
+            card("Is a workstation occupied?", f"{pipe['accuracy']:.0%} right",
                  f"a simple guess: {base['accuracy']:.0%} right", "chair")
     if p is not None:
         final = p[p["method"].str.startswith("final")].iloc[0]
@@ -704,11 +702,11 @@ def accuracy_tab():
         pipe = t[t["method"].str.startswith("pipeline")].iloc[0]
         base = t[t["method"].str.startswith("baseline")].iloc[0]
         check_section(
-            "Is a workstation in use?", "chair",
+            "Is a workstation occupied?", "chair",
             f"For every workstation in every snapshot, the system is right **{pipe['accuracy']:.0%}** of the time "
             f"(F1 score {pipe['F1']:.2f}); always guessing each workstation's usual state is right "
             f"{base['accuracy']:.0%} of the time (F1 {base['F1']:.2f}). Over an hour, the share of time a "
-            f"workstation is in use is off by about {100 * pipe['hourly occupancy MAE']:.0f} percentage points.", o)
+            f"workstation is occupied is off by about {100 * pipe['hourly occupancy MAE']:.0f} percentage points.", o)
 
     if b is None:
         missing("validation_by_station")
@@ -719,7 +717,7 @@ def accuracy_tab():
             "Workstation by workstation", "grid_on",
             f"{(b['F1'] >= 0.9).sum()} of {len(b)} workstations reach an F1 score of 0.9 or more. The weakest are "
             + ", ".join(f"{r.station} ({r.F1:.2f})" for r in weak.itertuples())
-            + f", all in use in under {weak['occupied (labels)'].max():.0%} of the snapshots"
+            + f", all occupied in under {weak['occupied (labels)'].max():.0%} of the snapshots"
             + (f"; {' and '.join(far)} are also far from the camera." if far else "."),
             b, "validation_stations",
             "Each dot is one workstation: rarely used ones (left) and far ones (open circles) are hard, busy "
@@ -768,7 +766,7 @@ def accuracy_tab():
             f"between {lo:.0%} and {hi:.0%}), so the system is {'inside' if inside else 'outside'} that range.", s)
 
 
-# ---------- the assistant (opened by the round button, bottom right) ----------
+# ---------- the assistant (opened by the button at the bottom right) ----------
 
 def how_answered(method, seconds):
     """a plain line under each answer (the technical reason shows when pointing at the (?) icon)"""
