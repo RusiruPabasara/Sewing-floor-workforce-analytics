@@ -9,3 +9,4 @@ runs/
 __pycache__/
 *.db
 .ipynb_checkpoints/
+backup/
