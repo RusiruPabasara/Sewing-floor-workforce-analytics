@@ -60,8 +60,8 @@ The digit names are in `configs/digit_labels.json`; compare them with `data/proc
 because the cluster numbers can change with another scikit-learn version.
 Then run `notebooks/EDA.ipynb`: it also writes `data/processed/boxes.csv` (the hand-labelled people used for
 the posture crops, the stations and the validation).
-
-**4. Detector.** Weights are not in git. Run `notebooks/Detection_v2.ipynb` on Colab (Roboflow API key in
+**4. Detector.** Weights are not in git. Download `detector_640_v2.pt` and `detector_960_v1.pt` from the
+v1.0 release into `models/`, or retrain with `notebooks/Detection_v2.ipynb` on Colab (Roboflow API key in
 Colab Secrets as `ROBOFLOW_API_KEY`) and copy the two `best.pt` files to `models/detector_640_v2.pt` and
 `models/detector_960_v1.pt`. The pose model `yolo11n-pose.pt` is downloaded by ultralytics on first use.
 
