@@ -1,14 +1,6 @@
-"""Ablation: the whole pipeline with the 640 detector (the main system) against the 960 detector.
+"""Compare the whole pipeline with the 640 detector and with the 960 detector.
 
-Both databases hold the same hand-labelled people, so the model numbers can be compared on the
-validation and test days. The pipeline keeps people found at confidence 0.25 or more, so a higher
-threshold can be tried afterwards without running the detector again: 0.25 to 0.50 for both.
-Each detector's threshold is chosen on the validation day (lowest headcount MAE); the test day
-is then reported once, at that threshold.
-
-Run after both pipelines:
-    .venv/Scripts/python src/run_pipeline.py --config configs/pipeline_960.yaml
-    .venv/Scripts/python src/compare_pipelines.py
+Each detector's confidence threshold is chosen on the validation day; the test day is read once.
 """
 from pathlib import Path
 

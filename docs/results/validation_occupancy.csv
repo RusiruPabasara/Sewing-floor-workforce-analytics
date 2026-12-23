@@ -1,7 +1,7 @@
 split,method,station-frames,accuracy,precision,recall,F1,hourly occupancy MAE
-val,pipeline (detector + stations),10416,0.858,0.828,0.877,0.852,0.066
+val,pipeline (detector + stations),10416,0.859,0.831,0.876,0.853,0.065
 val,baseline: station's usual state,10416,0.694,0.78,0.478,0.593,0.18
-test,pipeline (detector + stations),15687,0.871,0.828,0.89,0.858,0.06
+test,pipeline (detector + stations),15687,0.872,0.83,0.889,0.858,0.06
 test,baseline: station's usual state,15687,0.661,0.672,0.439,0.531,0.217
-train,pipeline (detector + stations),52907,0.884,0.831,0.899,0.863,0.075
+train,pipeline (detector + stations),52907,0.884,0.832,0.898,0.863,0.075
 train,baseline: station's usual state,52907,0.686,0.651,0.494,0.562,0.207

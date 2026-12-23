@@ -1,4 +1,4 @@
 source,people,seated share,95% CI
 "hand labels, random test crops (unclear left out)",81,0.765,0.66-0.84
-"pipeline, all detected people",12604,0.836,
-"pipeline, people 96 px or taller",9834,0.807,
+"pipeline, all detected people",12327,0.853,
+"pipeline, people 96 px or taller",9643,0.825,

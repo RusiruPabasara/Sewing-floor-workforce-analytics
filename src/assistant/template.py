@@ -1,10 +1,6 @@
-"""Baseline without a language model: keywords and regular expressions pick a tool, fixed sentences answer.
+"""Baseline without a language model: keywords pick a tool and fixed sentences give the answer.
 
-It is baseline 1 in the evaluation and also the agent's fallback. It only understands the wordings its
-rules were written for; the evaluation shows what that costs.
-
-Try it from the repo root:
-    .venv/Scripts/python src/assistant/template.py "Which station was used least on 20 Feb?"
+It is also the agent's fallback.
 """
 import re
 import sys

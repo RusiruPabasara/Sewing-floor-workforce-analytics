@@ -1,3 +1,4 @@
+"""First OCR test with EasyOCR on 20 frames, later replaced by template matching (read_timestamps.py)."""
 from pathlib import Path
 from datetime import datetime
 import csv

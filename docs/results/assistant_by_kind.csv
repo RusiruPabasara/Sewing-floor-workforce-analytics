@@ -1,7 +1,7 @@
 kind,template,naive,agent
 compare_days,0.67,0.33,0.67
-day,0.57,0.57,0.43
-hour,0.88,0.0,0.75
-rank_hours,1.0,0.25,1.0
-station,0.88,0.38,1.0
+day,0.57,0.29,0.43
+hour,0.88,0.0,0.88
+rank_hours,1.0,0.25,0.75
+station,0.88,0.25,1.0
 unanswerable,1.0,0.9,1.0

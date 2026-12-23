@@ -1,3 +1,7 @@
+"""Read the date and time on every frame by template matching and write data/processed/timestamps.csv.
+
+Readings that break the frame order are repaired from the neighbouring frames.
+"""
 from pathlib import Path
 from datetime import datetime
 from collections import Counter, defaultdict
@@ -96,7 +100,7 @@ with open(OUT / "timestamps.csv", "w", newline="") as f:
         w.writerow([r["file"], r["frame"], r["digits"], r["min_score"], r["status"],
                     r["final"].isoformat() if r["final"] else ""])
 
-# 4) summary (task 3: days and hours)
+# 4) summary: days and hours covered
 print("\nStatus:", dict(Counter(r["status"] for r in rows)))
 days = defaultdict(list)
 for r in rows:
@@ -108,7 +112,7 @@ for d in sorted(days):
     print(f"  {d}: {len(hrs)} frames, hours {min(hrs):02d} to {max(hrs):02d}, "
           f"{len(set(hrs))} distinct hours")
 
-# 5) 50 random crops for your eye check
+# 5) 50 random crops for a manual check
 chk = OUT / "check"
 chk.mkdir(exist_ok=True)
 random.seed(42)

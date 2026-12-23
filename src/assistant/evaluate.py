@@ -1,27 +1,6 @@
-"""Evaluate the assistant on eval/questions.csv: the agent against the two baselines.
+"""Evaluate the template, naive and agent methods on the questions in eval/questions.csv.
 
-  template  keywords + regular expressions + fixed sentences, no language model          (baseline 1)
-  naive     the language model with the data tables pasted into its prompt, no tools        (baseline 2)
-  agent     the language model calling the fixed database tools, with checks and fallback   (improved)
-
-Each question has its own SQL (gold_sql) that gives the right answer: {F} stands for the model's frames
-with their station occupancy (before the shift left out), {S} for the station rows with day and hour.
-An answer is
-  correct       answerable question: the gold value is in the answer (for a station, hour or day: the
-                first one named); unanswerable question: the answer says the data cannot answer
-  refused       says the data cannot answer although the question was answerable
-  hallucinated  states a wrong value, or answers an unanswerable question
-Before the first timed question of naive and of agent, one untimed call reads that method's long fixed prompt
-(the tables, or the tool list): Ollama keeps it cached, so the times are those of a running assistant.
-Results: eval/results.csv (one row per question and method, saved after every answer, so a stopped run
-goes on where it stopped) and the summaries in docs/results/: assistant_eval.csv (per method),
-assistant_by_kind.csv and assistant_by_wording.csv (standard wording vs everyday wording).
-
-Run from the repo root (the Ollama app must be running for naive and agent):
-    .venv/Scripts/python src/assistant/evaluate.py --gold                     (the gold answers only)
-    .venv/Scripts/python src/assistant/evaluate.py --methods template         (seconds, no model)
-    .venv/Scripts/python src/assistant/evaluate.py --ids q01,q21,q24,q34      (quick test, all methods)
-    .venv/Scripts/python src/assistant/evaluate.py                            (all 40 questions)
+Each question has a gold SQL answer. Results go to eval/results.csv and docs/results/assistant_*.csv.
 """
 import argparse
 import re

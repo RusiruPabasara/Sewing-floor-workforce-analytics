@@ -1,3 +1,4 @@
+"""Save example digit cells of one cluster, to help name it in configs/digit_labels.json."""
 from pathlib import Path
 import sys
 import cv2

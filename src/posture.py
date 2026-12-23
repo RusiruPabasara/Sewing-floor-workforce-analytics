@@ -1,8 +1,4 @@
-"""Posture (seated or standing) for one person box: pose keypoints, features and the box-ratio rule.
-
-Used by src/train_posture.py to train and test on the labelled crops, and later by the pipeline,
-once for every detected person.
-"""
+"""Seated or standing for one person box: pose keypoints, pose and position features, and the box-ratio rule."""
 import numpy as np
 import pandas as pd
 
@@ -18,7 +14,8 @@ KNEE_ANGLE = [(11, 13, 15), (12, 14, 16)]  # hip-knee-ankle, left and right side
 
 POSE_COLS = ["n_visible", "kp_conf", "head_y", "shoulder_y", "hip_y", "knee_y", "ankle_y",
              "torso", "thigh_drop", "hip_angle", "knee_angle"]
-FEATURES = ["box_ratio"] + POSE_COLS
+POSITION_COLS = ["foot_x_rel", "foot_y_rel"]   # where the person is in the frame (fixed camera)
+FEATURES = ["box_ratio"] + POSE_COLS + POSITION_COLS
 
 
 def crop_person(img, box, pad=PAD):
@@ -88,6 +85,14 @@ def pose_features(box, kxy=None, kconf=None):
     f["torso"] = f["hip_y"] - f["shoulder_y"]       # upright body = long torso in the box
     f["thigh_drop"] = f["knee_y"] - f["hip_y"]      # sitting = thighs flat, knees near hip height
     return f
+
+
+def position_features(frame_box, width=1920, height=1080):
+    """where the person stands in the camera picture (0-1 from the left and from the top).
+    The camera never moves, so this tells the classifier, for example, that people in the
+    aisles usually stand and that people near the picture edges look stretched."""
+    x1, y1, x2, y2 = frame_box
+    return {"foot_x_rel": (x1 + x2) / 2 / width, "foot_y_rel": y2 / height}
 
 
 def box_rule(box_ratio, threshold):

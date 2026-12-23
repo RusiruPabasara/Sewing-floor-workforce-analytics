@@ -1,10 +1,4 @@
-"""Step C: split frames by whole day into train / val / test (never random).
-
-Reads data/processed/dedup.csv, removes repeats for the chosen rule and writes:
-  configs/splits/train.txt, val.txt, test.txt   (image paths)
-  configs/data_split.yaml                       (for YOLO)
-Image paths are relative to the repo root, so always run YOLO from the repo root.
-"""
+"""Split the kept frames by whole day into train, val and test (never random), and write the YOLO split file."""
 from pathlib import Path
 import argparse
 

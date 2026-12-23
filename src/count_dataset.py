@@ -1,3 +1,4 @@
+"""Count images, label files and person boxes in the Roboflow export (data/raw)."""
 from pathlib import Path
 import yaml
 

@@ -1,11 +1,6 @@
-"""Label posture crops with one key press each.
+"""Label posture crops with one key press each (s = seated, t = standing, u = unclear, b = back, q = quit).
 
-Keys: s = seated, t = standing, u = unclear, b = back one crop, q = save and quit.
-Each answer is saved straight away, so you can stop any time and carry on later.
-
-Run from the repo root:
-    .venv/Scripts/python src/label_posture.py             first pass, all crops
-    .venv/Scripts/python src/label_posture.py --relabel   a random 10% again, first labels hidden
+--relabel shows a random 10% again, for the self-agreement check.
 """
 import argparse
 from pathlib import Path

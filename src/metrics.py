@@ -1,13 +1,4 @@
-"""10-minute and hourly summaries, built from the frames and station_occupancy tables.
-
-  headcount       people found in a frame (mean and max over the period)
-  seated share    seated people / people with a posture (model source only; the labels have no posture)
-  occupancy       share of the stations that exist in that layout with at least one person at them
-  station_hourly  for each station and hour: share of frames with someone at the station
-
-Runs at the end of src/run_pipeline.py. To rebuild only the summaries:
-    .venv/Scripts/python src/metrics.py
-"""
+"""Build the 10-minute and hourly summary tables from the frames and station_occupancy tables."""
 import pandas as pd
 
 from db import connect
